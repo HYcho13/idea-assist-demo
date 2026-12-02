@@ -17,12 +17,17 @@ import { conditionError, restoreCondition, validateCondition } from './demo/cond
 import { exportTextBackup } from './demo/backup.js'
 import { readConsent, readCloudProvider } from './demo/cloud-settings.js'
 import { sourceForMode, sourceLabel } from './demo/ai-contract.js'
+import { createServerClient, serverDirection, toAppIdea } from './demo/server-api.js'
 import './demo.css'
 import './apple-ui.css'
 
 const meta = { home: ['홈', '발상의 시작'], words: ['단어 조합', '세 단어의 연결'], custom: ['내 단어', '나만의 소재'], loading: ['생성 중', '새로운 가능성'], result: ['아이디어', '하나의 새로운 조합'], elaborate: ['구체화', '첫 실험까지 한 걸음'], save: ['저장', '생각을 담아두기'], saved: ['저장 완료', '다음에도 이어서'], archive: ['보관함', '모아둔 생각들'] }
 const initial = readLibrary()
 const draft = initial.library.draft
+// Builds served by the team backend (daelim.minq.live/team3/) default to the server mode.
+const defaultMode = import.meta.env?.VITE_DEFAULT_MODE === 'server' ? 'server' : 'local'
+const server = createServerClient()
+const validIds = value => Array.isArray(value) && value.length === 3 && value.every(v => typeof v === 'string') ? value : []
 
 function App() {
   const [library, setLibrary] = useState(initial.library)
@@ -34,6 +39,8 @@ function App() {
   const [words, setWords] = useState(Array.isArray(draft?.words) && draft.words.length === 3 && draft.words.every(w => typeof w === 'string') ? draft.words : [])
   const [condition, setCondition] = useState(restoreCondition(draft?.condition))
   const [locked, setLocked] = useState([])
+  const [wordIds, setWordIds] = useState(validIds(draft?.wordIds))
+  const [serverCategoryId, setServerCategoryId] = useState(typeof draft?.serverCategoryId === 'string' ? draft.serverCategoryId : '')
   const [idea, setIdea] = useState(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -48,7 +55,7 @@ function App() {
   const [search, setSearch] = useState('')
   const [filterFolder, setFilterFolder] = useState('all')
   const [modal, setModal] = useState(null)
-  const [mode, setMode] = useState('local')
+  const [mode, setMode] = useState(defaultMode)
   // Session memory only: never put the key in library, draft, storage or exports.
   const [apiKey, setApiKey] = useState('')
   const [provider, setProvider] = useState(() => readCloudProvider())
@@ -112,8 +119,8 @@ function App() {
     try { writeLibrary(next); setLibrary(next); return true }
     catch (e) { setError(e.message); return false }
   }
-  function keepDraft(nextWords = words, nextCategory = categoryId, nextCondition = condition, nextTopic = topic) {
-    const next = { ...library, draft: { words: nextWords, categoryId: nextCategory, condition: nextCondition, topic: nextTopic } }
+  function keepDraft(nextWords = words, nextCategory = categoryId, nextCondition = condition, nextTopic = topic, server = { wordIds, serverCategoryId }) {
+    const next = { ...library, draft: { words: nextWords, categoryId: nextCategory, condition: nextCondition, topic: nextTopic, ...server } }
     if (!storageProblem) { try { writeLibrary(next); setLibrary(next) } catch (e) { setStorageProblem(e.message) } }
   }
   function navigate(next) { setScreen(next); setError('') }
@@ -122,8 +129,23 @@ function App() {
     if (unsaved) setModal({ type: 'leave', action: () => { setIdea(null); action() } })
     else action()
   }
+  async function serverStart(id, inputTopic) {
+    if (busyRef.current) return
+    busyRef.current = true; setBusy(true); setError('')
+    try {
+      const target = await server.resolveCategory(id, inputTopic)
+      const drawn = await server.draw({ serverCategoryId: target.id })
+      const nextWords = drawn.words.map(w => w.text), nextIds = drawn.words.map(w => w.id)
+      setCategoryId(id); setTopic(inputTopic); setWords(nextWords); setWordIds(nextIds); setServerCategoryId(target.id); setCondition(''); setLocked([])
+      setIdea(null); setPrior(null); setNameOptions([]); setVariant(0); setTab('home')
+      keepDraft(nextWords, id, '', inputTopic, { wordIds: nextIds, serverCategoryId: target.id })
+      navigate('words')
+    } catch (e) { setError(e.message || '팀 서버에서 단어를 가져오지 못했어요.') }
+    finally { busyRef.current = false; setBusy(false) }
+  }
   function start(id, inputTopic = '') {
     generationOrigin.current = 'home'
+    if (mode === 'server') return serverStart(id, inputTopic)
     const combo = drawWords(id)
     setCategoryId(id); setTopic(inputTopic); setWords(combo.words); setCondition(''); setLocked([])
     setIdea(null); setPrior(null); setNameOptions([]); setVariant(0); setTab('home')
@@ -143,7 +165,23 @@ function App() {
     event.preventDefault()
     try { const value = validateTopic(topicInput); guarded(() => start('custom', value)) } catch(e) { setError(e.message) }
   }
-  function reroll() {
+  async function reroll() {
+    if (mode === 'server') {
+      if (busyRef.current) return
+      busyRef.current = true; setBusy(true); setError('')
+      try {
+        const drawn = await server.draw({ serverCategoryId, lockedWordIds: locked.map(i => wordIds[i]).filter(Boolean), previousWordIds: wordIds })
+        // The server keeps locked words but may return them in another order: put them back in their slots.
+        const lockedIds = locked.map(i => wordIds[i]), free = drawn.words.filter(w => !lockedIds.includes(w.id))
+        const slots = [0, 1, 2].map(i => locked.includes(i) ? drawn.words.find(w => w.id === wordIds[i]) : free.shift())
+        const nextWords = slots.map(w => w.text), nextIds = slots.map(w => w.id)
+        setWords(nextWords); setWordIds(nextIds); setIdea(null); setPrior(null); setVariant(0)
+        keepDraft(nextWords, categoryId, condition, topic, { wordIds: nextIds, serverCategoryId })
+        notify('고정한 위치는 유지하고 나머지만 바꿨어요.')
+      } catch (e) { setError(e.message || '단어를 다시 뽑지 못했어요.') }
+      finally { busyRef.current = false; setBusy(false) }
+      return
+    }
     const combo = drawWords(categoryId, { current: words, locked })
     setWords(combo.words); setIdea(null); setPrior(null); setVariant(0)
     keepDraft(combo.words, categoryId, condition)
@@ -170,7 +208,13 @@ function App() {
     setRetryTask({ type, overrides }); setError(''); setBusy(true); busyRef.current = true; navigate('loading')
     try {
       let value
-      if (requestMode === 'ai' || requestMode === 'cloud') {
+      if (requestMode === 'server') {
+        const context = { categoryId: args.categoryId, category: args.categoryId === 'custom' ? args.topic : categories.find(c => c.id === args.categoryId)?.name, topic: args.topic, condition: requestCondition }
+        if (type === 'elaborate') value = (await server.guide({ serverIdeaId: current.serverIdeaId, signal: controller.signal })).guide
+        else if (type === 'develop') value = toAppIdea((await server.createIdea({ serverCategoryId: current.serverCategoryId, wordIds: current.wordIds, direction: serverDirection(requestCondition, args.direction), signal: controller.signal })).idea, { ...context, directionId: args.direction, current })
+        else if (current && overrides.variant !== undefined) value = toAppIdea((await server.recombine({ serverIdeaId: current.serverIdeaId, signal: controller.signal })).idea, context)
+        else value = toAppIdea((await server.createIdea({ serverCategoryId, wordIds: overrides.words ? current.wordIds : wordIds, direction: requestCondition, signal: controller.signal })).idea, context)
+      } else if (requestMode === 'ai' || requestMode === 'cloud') {
         if (requestMode === 'cloud' && !readConsent(provider)) throw new Error('개인 API 키 설정에서 전송·API 비용 동의를 확인하고 설정을 저장해 주세요.')
         const request = { ...args, category: args.categoryId === 'custom' ? args.topic : categories.find(c => c.id === args.categoryId).name, current: type === 'generate' ? undefined : current, previous: type === 'generate' ? current : undefined, type, directionId: args.direction, direction: directions.find(d => d.id === args.direction)?.label }
         value = requestMode === 'cloud' ? await (provider === 'gemini' ? geminiGenerate : cloudGenerate)(request, { apiKey, signal: controller.signal }) : await modelGenerate(request, { signal: controller.signal })
@@ -180,7 +224,8 @@ function App() {
         if (type === 'develop') value = { ...value, model: undefined, word_links: undefined, elaborationSource: undefined, elaborationModel: undefined }
       }
       if (token !== operation.current) return
-      if (type === 'elaborate') { setIdea({ ...current, elaboration: value, elaborationSource: sourceForMode(requestMode,provider), elaborationModel: requestMode === 'cloud' ? (provider === 'gemini' ? GEMINI_MODEL : CLOUD_MODEL) : requestMode === 'ai' ? MODEL_ID : undefined, revision: (current.revision || 1) + 1 }); navigate('elaborate') }
+      if (type === 'elaborate' && requestMode === 'server') { setIdea({ ...current, guide: value, revision: (current.revision || 1) + 1 }); navigate('elaborate') }
+      else if (type === 'elaborate') { setIdea({ ...current, elaboration: value, elaborationSource: sourceForMode(requestMode,provider), elaborationModel: requestMode === 'cloud' ? (provider === 'gemini' ? GEMINI_MODEL : CLOUD_MODEL) : requestMode === 'ai' ? MODEL_ID : undefined, revision: (current.revision || 1) + 1 }); navigate('elaborate') }
       else { if (type === 'develop') setPrior(current); else setPrior(null); setIdea(value); navigate('result') }
     } catch (e) {
       if (token === operation.current) { setScreen(type === 'generate' && !current ? 'words' : from === 'home' ? 'words' : from); setError(e.message || '결과를 만들지 못했어요. 다시 시도해 주세요.') }
@@ -191,6 +236,7 @@ function App() {
     generationController.current?.abort(); generationController.current = null
     if (mode === 'ai') { stopModel(); setModelState('idle'); notify('온디바이스 AI 작업을 취소했어요. 다시 쓰려면 모델을 준비해 주세요.') }
     else if (mode === 'cloud') notify('클라우드 요청을 취소했어요. 이미 처리된 요청에는 비용이 발생할 수 있어요.')
+    else if (mode === 'server') notify('화면 대기를 취소했어요. 서버에서 이미 시작한 생성은 끝까지 진행될 수 있어요.')
     navigate(idea ? 'result' : 'words')
   }
   function addCustom() {
@@ -218,7 +264,7 @@ function App() {
     const folder = { id: uid(), name: value }
     if (persist({ ...library, folders: [...library.folders, folder] })) { setFolderId(folder.id); setFolderName(''); setError('') }
   }
-  function openRecord(record) { setIdea(record); setCategoryId(record.categoryId); setTopic(record.topic || ''); setTopicInput(record.topic || ''); setWords(record.used_words); setCondition(record.condition || ''); setLocked([]); setPrior(null); setTab('archive'); navigate('result') }
+  function openRecord(record) { setIdea(record); setCategoryId(record.categoryId); setWordIds(validIds(record.wordIds)); setServerCategoryId(record.serverCategoryId || ''); setTopic(record.topic || ''); setTopicInput(record.topic || ''); setWords(record.used_words); setCondition(record.condition || ''); setLocked([]); setPrior(null); setTab('archive'); navigate('result') }
   function exportLibrary() {
     try {
     const snapshot = idea && !library.ideas.some(x => x.id === idea.id) ? saveRecord(library, idea, { name: idea.name || nextIdeaName(library.ideas), folderId: library.folders[0].id }) : library
@@ -247,7 +293,7 @@ function App() {
     <header className="desktop-header"><div className="brand"><div className="brand-icon"><Sparkles size={22} /></div><span>아이디어 보조<small>IDEA ASSIST</small></span></div><span className="desktop-tag">세 단어, 새로운 가능성.</span></header>
     <aside className="intro-panel"><span className="eyebrow">YOUR NEXT LITTLE SPARK</span><h1>익숙한 단어에서<br /><em>새로운 생각으로.</em></h1><p>뜻밖의 세 단어를 연결하고,<br />마음에 드는 아이디어를 한 걸음 발전시켜요.</p><div className="journey"><div><span>01</span><b>조합하기</b><small>분야와 세 단어를 골라요</small></div><div><span>02</span><b>발전시키기</b><small>다른 방향으로 다듬어 봐요</small></div><div><span>03</span><b>담아두기</b><small>다음에 이어갈 생각을 보관해요</small></div></div><div className="local-note"><Lightbulb size={18} /><span>이 기기에 저장돼요.<br />보관함에서 백업도 할 수 있어요.</span></div></aside>
     <main className="app-device" aria-label="아이디어 보조 앱">
-      <div className="app-head"><span>{meta[screen][0]}</span><button className={`mode-pill ${mode !== 'local' ? 'ai-on' : ''}`} title={`현재 방식: ${mode === 'cloud' ? '클라우드 AI' : mode === 'ai' ? '온디바이스 AI' : '규칙 시연'}`} onClick={() => { if (busy) return notify('작업을 완료한 뒤 설정할 수 있어요.'); setModal({ type: 'engine' }) }}>모델 설정<Cpu size={14} /></button></div>
+      <div className="app-head"><span>{meta[screen][0]}</span><button className={`mode-pill ${mode !== 'local' ? 'ai-on' : ''}`} title={`현재 방식: ${mode === 'server' ? '팀 서버 AI' : mode === 'cloud' ? '클라우드 AI' : mode === 'ai' ? '온디바이스 AI' : '규칙 시연'}`} onClick={() => { if (busy) return notify('작업을 완료한 뒤 설정할 수 있어요.'); setModal({ type: 'engine' }) }}>모델 설정<Cpu size={14} /></button></div>
       <div ref={bodyRef} className="app-body">
         {screen === 'home' && <section className="home-page">
           <h2 className="headline-41">어떤 아이디어를<br />만들어 볼까요<span className="green-dot">?</span></h2>
@@ -262,11 +308,12 @@ function App() {
           <button className="primary" disabled={!categories.some(c => c.id === categoryId)} onClick={() => guarded(() => start(categoryId))}>선택하고 시작하기<ArrowRight size={18} /></button>
           <p className="hint"><Plus size={13} /> 아래 + 를 눌러 주제를 고르고 단어를 조합해요.</p>{words.length === 3 && <button className="text-button resume" onClick={() => navigate('words')}>이전에 고른 단어 이어보기 <ArrowRight size={14} /></button>}
         </section>}
-        {screen === 'words' && <section><div className="eyebrow">{category?.name}</div><h2 className="headline-41">뜻밖의 세 단어를<br />조합해 보세요.</h2><p className="muted">마음에 드는 단어는 최대 2개까지 고정해요.</p><div className="word-grid">{words.map((w, i) => <button key={`${i}-${w}`} className={`word ${locked.includes(i) ? 'locked' : ''}`} aria-pressed={locked.includes(i)} aria-label={`${roles[i]} ${w} ${locked.includes(i) ? '고정 해제' : '고정'}`} onClick={() => toggleLock(i)}><small>{roles[i]}</small><b>{w}</b><span>{locked.includes(i) ? <><LockKeyhole size={12} /> 고정됨</> : '터치해서 고정'}</span></button>)}</div><ConditionField value={condition} onChange={value => { setCondition(value); setError(''); if (!conditionError(value)) keepDraft(words, categoryId, value) }} /><button className="secondary" onClick={reroll}><RefreshCw size={17} />다시 뽑기</button><button className="text-button" onClick={() => { setSelectedCustom([]); navigate('custom') }}><Plus size={15} />내 단어 추가하기</button><div className="section-space" /><button className="primary" disabled={Boolean(conditionError(condition))} onClick={() => runGeneration('generate')}><Sparkles size={18} />이 조합으로 창조하기</button><ModeCaption mode={mode} /></section>}
+        {screen === 'words' && <section><div className="eyebrow">{category?.name}</div><h2 className="headline-41">뜻밖의 세 단어를<br />조합해 보세요.</h2><p className="muted">마음에 드는 단어는 최대 2개까지 고정해요.</p><div className="word-grid">{words.map((w, i) => <button key={`${i}-${w}`} className={`word ${locked.includes(i) ? 'locked' : ''}`} aria-pressed={locked.includes(i)} aria-label={`${mode === 'server' ? `단어 ${i + 1}` : roles[i]} ${w} ${locked.includes(i) ? '고정 해제' : '고정'}`} onClick={() => toggleLock(i)}><small>{mode === 'server' ? `단어 ${i + 1}` : roles[i]}</small><b>{w}</b><span>{locked.includes(i) ? <><LockKeyhole size={12} /> 고정됨</> : '터치해서 고정'}</span></button>)}</div><ConditionField value={condition} onChange={value => { setCondition(value); setError(''); if (!conditionError(value)) keepDraft(words, categoryId, value) }} /><button className="secondary" disabled={busy} onClick={reroll}><RefreshCw size={17} />다시 뽑기</button>{mode !== 'server' && <button className="text-button" onClick={() => { setSelectedCustom([]); navigate('custom') }}><Plus size={15} />내 단어 추가하기</button>}<div className="section-space" /><button className="primary" onClick={() => runGeneration('generate')} disabled={Boolean(conditionError(condition)) || (mode === 'server' && wordIds.length !== 3)}><Sparkles size={18} />이 조합으로 창조하기</button><ModeCaption mode={mode} /></section>}
         {screen === 'custom' && <section><Back onClick={() => navigate('words')}>단어 조합</Back><h2>내 단어를<br />더해 보세요.</h2><p className="muted">1~2개를 고르면 나머지는 무작위로 채워요.</p><form className="input-row" onSubmit={e => { e.preventDefault(); addCustom() }}><input aria-label="추가할 단어" placeholder="예: 커피" maxLength={12} value={customInput} onChange={e => setCustomInput(e.target.value)} /><button className="small-action" type="submit"><Plus size={17} />추가</button></form><div className="section-label">내 단어 {library.customWords.length}/10 <span>{selectedCustom.length}/2 선택</span></div><div className="custom-list">{library.customWords.length ? library.customWords.map(w => <div className="custom-row" key={w}><button aria-pressed={selectedCustom.includes(w)} onClick={() => { if (selectedCustom.includes(w)) setSelectedCustom(selectedCustom.filter(x => x !== w)); else if (selectedCustom.length < 2) setSelectedCustom([...selectedCustom, w]); else notify('최대 2개까지 선택할 수 있어요.') }}><span className={`check-box ${selectedCustom.includes(w) ? 'checked' : ''}`}>{selectedCustom.includes(w) && <Check size={13} />}</span>{w}</button><button className="icon-button" aria-label={`${w} 내 단어 삭제`} onClick={() => { if (persist({ ...library, customWords: library.customWords.filter(x => x !== w) })) setSelectedCustom(selectedCustom.filter(x => x !== w)) }}><X size={16} /></button></div>) : <Empty title="아직 추가한 단어가 없어요" text="분야와 관련된 단어를 하나 적어보세요." />}</div><div className="section-space" /><button className="primary" disabled={!selectedCustom.length} onClick={applyCustom}>선택한 단어 적용하기<Check size={17} /></button></section>}
-        {screen === 'loading' && <section className="loading-page"><span className="eyebrow">{mode === 'cloud' ? 'CLOUD AI' : mode === 'ai' ? 'ONDEVICE AI' : 'RULES DEMO'}</span><h2>{retryTask?.type === 'develop' ? '아이디어를 다듬는 중' : retryTask?.type === 'elaborate' ? '한 걸음 더 구체화하는 중' : '새로운 연결을 찾는 중'}</h2><WordTags words={words} /><GenerationProgress mode={mode} /><button className="text-button" onClick={cancelGeneration}>취소하고 돌아가기</button></section>}
-        {screen === 'result' && idea && <section><SourceLabel idea={idea} /><h2 className="idea-title">{idea.name || idea.title}</h2><p className="lead">{idea.one_liner}</p><WordTags words={idea.used_words} /><ConditionSummary value={idea.condition} /><article className="content-card"><span className="section-label">아이디어 설명</span><p className="description">{idea.description}</p><span className="section-label">작게 시작하는 방법</span><ol className="steps">{idea.steps.map((s, i) => <li key={i}><span>{i + 1}</span><p>{s}</p></li>)}</ol></article>{idea.what_changed && <div className="change-note"><Sparkles size={15} />{idea.what_changed}</div>}{prior && <button className="text-button" onClick={() => { setIdea(prior); setPrior(null); notify('발전 전 결과로 돌아왔어요.') }}><RefreshCw size={14} />이전 버전으로 되돌리기</button>}<div className="section-label develop-title">어떤 방향으로 다듬을까요?</div><div className="direction-grid">{directions.map(d => <button className={selectedDirection === d.id ? 'chosen' : ''} aria-pressed={selectedDirection === d.id} key={d.id} onClick={() => setSelectedDirection(d.id)}><b>{d.label}</b><small>{d.caption}</small></button>)}</div>{selectedDirection && <button className="primary develop-confirm" onClick={() => runGeneration('develop', { direction: selectedDirection })}><Sparkles size={18} />이 방식으로 다듬기</button>}<div className="actions"><button className="primary" onClick={openSave}><Folder size={17} />{stored ? '이름·폴더 수정하기' : '이 아이디어 저장하기'}</button><button className="secondary" onClick={() => idea.elaboration ? navigate('elaborate') : runGeneration('elaborate')}><Lightbulb size={17} />{idea.elaboration ? '구체화 내용 보기' : '한 걸음 더 구체화하기'}</button><button className="text-button" onClick={() => { const next = variant + 1; setVariant(next); guarded(() => runGeneration('generate', { variant: next })) }}><RefreshCw size={15} />같은 단어로 다시 만들기</button></div></section>}
-        {screen === 'elaborate' && idea?.elaboration && <section><Back onClick={() => navigate('result')}>결과</Back><SourceLabel idea={{ source: idea.elaborationSource, model: idea.elaborationModel }} /><h2>아이디어를<br />한 걸음 더.</h2><p className="lead">{idea.title}</p><WordTags words={idea.used_words} /><ConditionSummary value={idea.condition} />{[['누구를 위한 아이디어인가', idea.elaboration.target_user], ['어떤 불편을 해결하나', idea.elaboration.problem], ['이 조합의 가치', idea.elaboration.value]].map(([label, text]) => <Detail key={label} label={label}>{text}</Detail>)}<Detail label="핵심 기능 3개"><ul>{idea.elaboration.core_features.map((t, i) => <li key={i}>{t}</li>)}</ul></Detail><Detail label="첫 프로토타입">{idea.elaboration.first_prototype}</Detail><Detail label="먼저 확인할 위험"><ul>{idea.elaboration.risks.map((t, i) => <li key={i}>{t}</li>)}</ul></Detail><p className="hint">아이디어 초안이에요. 실제 필요성과 실행 조건은 직접 확인해 주세요.</p><button className="primary" onClick={openSave}><Folder size={17} />구체화한 아이디어 저장하기</button></section>}
+        {screen === 'loading' && <section className="loading-page"><span className="eyebrow">{mode === 'server' ? 'TEAM SERVER' : mode === 'cloud' ? 'CLOUD AI' : mode === 'ai' ? 'ONDEVICE AI' : 'RULES DEMO'}</span><h2>{retryTask?.type === 'develop' ? '아이디어를 다듬는 중' : retryTask?.type === 'elaborate' ? '한 걸음 더 구체화하는 중' : '새로운 연결을 찾는 중'}</h2><WordTags words={words} /><GenerationProgress mode={mode} /><button className="text-button" onClick={cancelGeneration}>취소하고 돌아가기</button></section>}
+        {screen === 'result' && idea && <section><SourceLabel idea={idea} /><h2 className="idea-title">{idea.name || idea.title}</h2><p className="lead">{idea.one_liner}</p><WordTags words={idea.used_words} /><ConditionSummary value={idea.condition} /><article className="content-card"><span className="section-label">아이디어 설명</span><p className="description">{idea.description}</p>{idea.steps.length > 0 && <><span className="section-label">작게 시작하는 방법</span><ol className="steps">{idea.steps.map((s, i) => <li key={i}><span>{i + 1}</span><p>{s}</p></li>)}</ol></>}</article>{idea.what_changed && <div className="change-note"><Sparkles size={15} />{idea.what_changed}</div>}{prior && <button className="text-button" onClick={() => { setIdea(prior); setPrior(null); notify('발전 전 결과로 돌아왔어요.') }}><RefreshCw size={14} />이전 버전으로 되돌리기</button>}<div className="section-label develop-title">어떤 방향으로 다듬을까요?</div><div className="direction-grid">{directions.map(d => <button className={selectedDirection === d.id ? 'chosen' : ''} aria-pressed={selectedDirection === d.id} key={d.id} onClick={() => setSelectedDirection(d.id)}><b>{d.label}</b><small>{d.caption}</small></button>)}</div>{selectedDirection && <button className="primary develop-confirm" onClick={() => runGeneration('develop', { direction: selectedDirection })}><Sparkles size={18} />이 방식으로 다듬기</button>}<div className="actions"><button className="primary" onClick={openSave}><Folder size={17} />{stored ? '이름·폴더 수정하기' : '이 아이디어 저장하기'}</button>{idea.serverIdeaId ? <button className="secondary" onClick={() => idea.guide ? navigate('elaborate') : runGeneration('elaborate')}><Lightbulb size={17} />{`${idea.guideLabel || '실행 계획'} 보기`}</button> : <button className="secondary" onClick={() => idea.elaboration ? navigate('elaborate') : runGeneration('elaborate')}><Lightbulb size={17} />{idea.elaboration ? '구체화 내용 보기' : '한 걸음 더 구체화하기'}</button>}<button className="text-button" onClick={() => { const next = variant + 1; setVariant(next); guarded(() => runGeneration('generate', { variant: next })) }}><RefreshCw size={15} />같은 단어로 다시 만들기</button></div></section>}
+        {screen === 'elaborate' && idea?.guide && <GuideView idea={idea} onBack={() => navigate('result')} onSave={openSave} />}
+        {screen === 'elaborate' && !idea?.guide && idea?.elaboration && <section><Back onClick={() => navigate('result')}>결과</Back><SourceLabel idea={{ source: idea.elaborationSource, model: idea.elaborationModel }} /><h2>아이디어를<br />한 걸음 더.</h2><p className="lead">{idea.title}</p><WordTags words={idea.used_words} /><ConditionSummary value={idea.condition} />{[['누구를 위한 아이디어인가', idea.elaboration.target_user], ['어떤 불편을 해결하나', idea.elaboration.problem], ['이 조합의 가치', idea.elaboration.value]].map(([label, text]) => <Detail key={label} label={label}>{text}</Detail>)}<Detail label="핵심 기능 3개"><ul>{idea.elaboration.core_features.map((t, i) => <li key={i}>{t}</li>)}</ul></Detail><Detail label="첫 프로토타입">{idea.elaboration.first_prototype}</Detail><Detail label="먼저 확인할 위험"><ul>{idea.elaboration.risks.map((t, i) => <li key={i}>{t}</li>)}</ul></Detail><p className="hint">아이디어 초안이에요. 실제 필요성과 실행 조건은 직접 확인해 주세요.</p><button className="primary" onClick={openSave}><Folder size={17} />구체화한 아이디어 저장하기</button></section>}
         {screen === 'save' && idea && <section><Back onClick={() => navigate('result')}>결과</Back><h2>생각을<br />담아두세요.</h2><p className="muted">이름과 폴더를 고르면 이 브라우저에 저장돼요.</p><label className="field">아이디어 이름<input value={name} maxLength={80} onChange={e => setName(e.target.value)} placeholder="아이디어 이름" /></label><span className="section-label">이름 조합 제안 <span>간편 규칙 방식</span></span><div className="tone-options">{[['base', '담백하게'], ['cute', '귀엽게'], ['hip', '힙하게']].map(([id, label]) => <button key={id} className="chip" onClick={() => setNameOptions(suggestNames(idea, id))}>{label}</button>)}</div>{nameOptions.length > 0 && <div className="name-options">{nameOptions.map(n => <button key={n} className="chip" onClick={() => setName(n)}>{n}</button>)}</div>}<span className="section-label">저장 폴더</span><div className="folder-options">{library.folders.map(f => <button className={folderId === f.id ? 'selected' : ''} key={f.id} onClick={() => setFolderId(f.id)}><Folder size={16} /><span>{f.name}</span>{folderId === f.id && <Check size={16} />}</button>)}</div><form className="input-row folder-input" onSubmit={e => { e.preventDefault(); newFolder() }}><input aria-label="새 폴더 이름" placeholder="새 폴더 이름" maxLength={30} value={folderName} onChange={e => setFolderName(e.target.value)} /><button type="submit" className="small-action"><Plus size={16} />폴더</button></form><button className="primary" onClick={save}><Check size={18} />저장하기</button></section>}
         {screen === 'saved' && <section className="success-page"><div className="success-icon"><Check size={38} /></div><span className="eyebrow">A SPARK TO KEEP</span><h2>생각 하나를<br />담았어요.</h2><p className="muted">{idea?.name}<br />새로고침해도 이 브라우저에서 다시 볼 수 있어요.</p><button className="primary" onClick={() => { setFilterFolder(idea?.folderId || 'all'); navigate('archive') }}><Folder size={17} />보관함에서 확인하기</button><button className="secondary" onClick={quickStart}><Plus size={17} />새 아이디어 만들기</button></section>}
         {screen === 'archive' && <section><span className="eyebrow">YOUR IDEA COLLECTION</span><h2>모아둔 생각들<span className="green-dot">.</span></h2><p className="muted">저장한 아이디어 {library.ideas.length}개 · 이 브라우저에 보관</p><div className="archive-tools"><button className="text-button" onClick={exportLibrary}><Download size={14} />백업</button></div><label className="search"><Search size={17} /><input aria-label="아이디어 검색" placeholder="제목이나 단어로 찾아보기" value={search} onChange={e => setSearch(e.target.value)} /></label><div className="folder-filter"><button className={`chip ${filterFolder === 'all' ? 'active' : ''}`} onClick={() => setFilterFolder('all')}>전체</button>{library.folders.map(f => <button className={`chip ${filterFolder === f.id ? 'active' : ''}`} key={f.id} onClick={() => setFilterFolder(f.id)}>{f.name}</button>)}</div><div className="archive-list">{displayed.length ? displayed.map(record => <article className="saved-card" key={record.id}><button className="saved-open" onClick={() => openRecord(record)}><span className="saved-meta">{record.category} · {new Date(record.savedAt).toLocaleDateString('ko-KR')}</span><h3>{record.name}</h3><p>{record.one_liner}</p><WordTags words={record.used_words} /></button><button className="icon-button remove" aria-label={`${record.name} 삭제`} onClick={() => setModal({ type: 'delete', record })}><Trash2 size={16} /></button><span className="source-tag">{sourceLabel(record.source)}</span></article>) : <Empty title={library.ideas.length ? '조건에 맞는 아이디어가 없어요' : '아직 담아둔 생각이 없어요'} text={library.ideas.length ? '검색과 폴더 선택을 바꿔보세요.' : '아래 + 를 눌러 첫 아이디어를 만들어보세요.'} action={library.ideas.length ? () => { setSearch(''); setFilterFolder('all') } : quickStart} actionLabel={library.ideas.length ? '필터 초기화' : '주제 선택하고 만들기'} />}</div></section>}
@@ -304,7 +351,17 @@ function ConditionSummary({ value }) { return <aside className="condition condit
 function Back({ children, onClick }) { return <button className="back" onClick={onClick}><ArrowLeft size={16} />{children}</button> }
 function WordTags({ words }) { return <div className="word-tags">{words.map((w, i) => <span key={i}>{w}</span>)}</div> }
 function SourceLabel({ idea }) { return <span className="source-label" title={idea.model}><span className="status-dot" />{sourceLabel(idea.source)}</span> }
-function ModeCaption({ mode }) { return <p className="hint">{mode === 'cloud' ? '입력 내용이 선택한 AI 제공업체로 전송되며 API 사용 비용이 발생할 수 있어요.' : mode === 'ai' ? '이 기기의 AI 모델이 직접 아이디어를 작성해요. 상단 설정에서 모델을 먼저 준비하세요.' : '규칙 기반 시연이에요. 조건은 기록용이며 생성 규칙에 적용되지 않아요. 직접 입력한 주제는 템플릿에만 연결하며 주제 적합성을 판단하지 않아요.'}</p> }
+function ModeCaption({ mode }) { return <p className="hint">{mode === 'server' ? '팀 서버가 단어를 뽑고 AI로 아이디어를 만들어요. 브라우저에는 API 키가 없어요.' : mode === 'cloud' ? '입력 내용이 선택한 AI 제공업체로 전송되며 API 사용 비용이 발생할 수 있어요.' : mode === 'ai' ? '이 기기의 AI 모델이 직접 아이디어를 작성해요. 상단 설정에서 모델을 먼저 준비하세요.' : '규칙 기반 시연이에요. 조건은 기록용이며 생성 규칙에 적용되지 않아요. 직접 입력한 주제는 템플릿에만 연결하며 주제 적합성을 판단하지 않아요.'}</p> }
+function GuideView({ idea, onBack, onSave }) {
+  const guide = idea.guide
+  return <section><Back onClick={onBack}>결과</Back><SourceLabel idea={{ source: guide.source === 'gemini' ? 'server-gemini' : 'server-mock' }} /><h2>{guide.label || idea.guideLabel || '실행 계획'}</h2><p className="lead">{idea.title}</p><WordTags words={idea.used_words} />
+    {guide.summary && <Detail label="요약">{guide.summary}</Detail>}
+    {guide.feasible === false ? <p className="hint">이 아이디어로는 가이드를 만들기 어렵다는 결과예요. 단어나 조건을 바꿔 다시 만들어 보세요.</p> : <>
+      {guide.requirements?.length > 0 && <Detail label={guide.requirementsLabel || '준비물'}><ul>{guide.requirements.map((r, i) => <li key={i}><b>{r.name}</b>{r.detail ? ` · ${r.detail}` : ''}</li>)}</ul></Detail>}
+      {guide.steps?.length > 0 && <Detail label="진행 순서"><ol>{guide.steps.map(step => <li key={step.order}><b>{step.title}</b> {step.description}</li>)}</ol></Detail>}
+    </>}
+    <p className="hint">AI가 만든 초안이에요. 실제 필요성과 실행 조건은 직접 확인해 주세요.</p><button className="primary" onClick={onSave}><Folder size={17} />이 아이디어 저장하기</button></section>
+}
 function Detail({ label, children }) { return <article className="detail-card"><h3>{label}</h3><div>{children}</div></article> }
 function Empty({ title, text, action, actionLabel }) { return <div className="empty-state"><div className="empty-icon"><Folder size={28} /></div><h3>{title}</h3><p>{text}</p>{action && <button className="secondary" onClick={action}>{actionLabel}</button>}</div> }
 createRoot(document.getElementById('root')).render(<App />)

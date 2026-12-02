@@ -14,7 +14,7 @@ export const detailSchema = object({
 })
 export const schemaFor = type => type === 'elaborate' ? detailSchema : ideaSchema
 export const sourceForMode = (mode, provider = 'openai') => mode === 'cloud' && provider === 'gemini' ? 'gemini' : ({ local: 'local', ai: 'webllm', cloud: 'cloud' })[mode]
-export const sourceLabel = source => ({ local: '간편 시연 · 규칙 기반 결과', rules: '간편 시연 · 규칙 기반 결과', webllm: '실제 온디바이스 AI 모델 생성', 'native-llama': '실제 네이티브 온디바이스 AI · llama.cpp 생성', cloud: '실제 클라우드 AI · OpenAI 생성', gemini: '실제 클라우드 AI · Google Gemini 생성' })[source] || '출처 미확인 · 이전 결과'
+export const sourceLabel = source => ({ local: '간편 시연 · 규칙 기반 결과', rules: '간편 시연 · 규칙 기반 결과', webllm: '실제 온디바이스 AI 모델 생성', 'native-llama': '실제 네이티브 온디바이스 AI · llama.cpp 생성', cloud: '실제 클라우드 AI · OpenAI 생성', gemini: '실제 클라우드 AI · Google Gemini 생성', 'server-gemini': '팀 서버 AI · Google Gemini 생성', 'server-mock': '팀 서버 · 시연용 예시 결과(mock)' })[source] || '출처 미확인 · 이전 결과'
 export const coreDescription = value => String(value || '').split(/\n\s*세 단어의 연결\s*\n/)[0].trim()
 
 export const compactGuidance = type => type === 'elaborate'

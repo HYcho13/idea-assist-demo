@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { ArrowLeft, ArrowRight, Check, Cloud, Cpu, Sparkles } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Check, Cloud, Cpu, Server, Sparkles } from 'lucide-react'
 import { MODEL_ID } from './demo/ai.js'
 import { CLOUD_MODEL } from './demo/cloud-ai.js'
 import { GEMINI_MODEL, geminiVerifyKey } from './demo/gemini-ai.js'
@@ -81,8 +81,9 @@ export default function EngineSettings({ mode, setMode, apiKey, setApiKey, provi
   </section>
   return <section className="engine-overview" ref={pageRoot}>
     <span className="eyebrow">CHOOSE YOUR ENGINE</span><h2 id="modal-title" tabIndex={-1}>생각을 만드는 방식</h2>
-    <p className="muted">규칙 시연, 이 기기의 AI, 클라우드 AI 중 직접 선택하세요.</p>
+    <p className="muted">팀 서버 AI, 규칙 시연, 이 기기의 AI, 클라우드 AI 중 직접 선택하세요.</p>
     {saved && <p className="settings-saved" role="status"><Check size={16} />클라우드 설정을 저장했어요. 키 인증은 생성 시 확인해요.</p>}
+    <button className={`engine-choice ${mode === 'server' ? 'selected' : ''}`} disabled={loading} aria-pressed={mode === 'server'} onClick={() => setMode('server')}><Server size={22} /><span><b>팀 서버 AI</b><small>팀 백엔드가 단어 추출·생성 · 키 입력 없음</small></span>{mode === 'server' && <Check size={19} />}</button>
     <button className={`engine-choice ${mode === 'local' ? 'selected' : ''}`} disabled={loading} aria-pressed={mode === 'local'} onClick={() => setMode('local')}><Sparkles size={22} /><span><b>간편 시연</b><small>규칙 조합 · 즉시 사용 · AI 추론 없음</small></span>{mode === 'local' && <Check size={19} />}</button>
     <button className={`engine-choice ${mode === 'ai' ? 'selected' : ''}`} disabled={loading} aria-pressed={mode === 'ai'} onClick={() => setMode('ai')}><Cpu size={22} /><span><b>온디바이스 AI</b><small>이 기기의 모델로 직접 생성</small></span>{mode === 'ai' && <Check size={19} />}</button>
     <button className={`engine-choice ${mode === 'cloud' ? 'selected' : ''}`} disabled={loading} onClick={openCredentials}><Cloud size={22} /><span><b>클라우드 AI</b><small>OpenAI · Google Gemini / 개인 API 키 설정</small></span><ArrowRight size={19} /></button>
