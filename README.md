@@ -2,7 +2,7 @@
 
 ## 2026-12-02 추가: 팀 서버 연결 (기말 배포)
 
-배포 주소 **https://daelim.minq.live/team3/** 에서 이 웹 앱을 3팀 백엔드(`HYcho13/idea-support-server-main`)가 함께 제공합니다. 백엔드의 Dev Registry 워크플로가 이 저장소의 `main`을 받아 테스트·빌드한 뒤 서버 이미지의 static에 넣어 배포합니다.
+배포 주소 **https://daelim.minq.live/team3/** 에서 이 웹 앱을 3팀 백엔드(`HYcho13/idea-support-server-main`)가 함께 제공합니다. 백엔드의 Dev Registry 워크플로가 이 저장소의 `master`를 받아 테스트·빌드한 뒤 서버 이미지의 static에 넣어 배포합니다.
 
 - 배포 빌드는 기본 생성 방식이 **팀 서버 AI**입니다(`VITE_DEFAULT_MODE=server`). 카테고리·단어 3개 추출·고정 리롤·아이디어 생성·다시 만들기·분야별 가이드를 백엔드 API(`/app/...`)로 호출합니다. 브라우저에는 AI 키가 없습니다.
 - 백엔드 API는 로그인이 필요하므로, 처음 호출할 때 이 브라우저 전용 **게스트 계정**을 자동으로 만들고 토큰만 저장합니다(비밀번호는 저장하지 않음).
