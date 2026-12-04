@@ -225,6 +225,7 @@ progress { accent-color: #007aff; }
 .condition-meta { display: flex; gap: 12px; justify-content: space-between; color: var(--muted); font-size: 12px; line-height: 1.6; margin-top: 8px; }
 .condition-meta p { margin: 0; }
 .condition-meta span { flex-shrink: 0; font-variant-numeric: tabular-nums; }
+.condition-entry .condition-random { margin: 8px 0 0; padding: 4px 0; display: inline-flex; align-items: center; gap: 6px; }
 .condition-error { color: #b42318; font-size: 13px; line-height: 1.6; margin: 8px 0 0; }
 .condition-error:empty { display: none; }
 .condition-summary { margin: 0 0 18px; overflow-wrap: anywhere; }
