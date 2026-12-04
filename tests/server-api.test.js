@@ -81,3 +81,13 @@ test('local records still need exactly three steps', () => {
   const library = saveRecord(freshLibrary(), local, { name: '로컬', folderId: 'default' })
   assert.throws(() => validateLibrary(JSON.parse(JSON.stringify(library))))
 })
+
+test('random condition picks one condition that differs from the current one', async () => {
+  const { conditions, randomCondition } = await import('../src/demo/data.js')
+  assert.ok(conditions.length >= 10)
+  for (const current of conditions) {
+    const next = randomCondition(current)
+    assert.ok(conditions.includes(next)); assert.notEqual(next, current)
+  }
+  assert.equal(randomCondition('', () => 0), conditions[0])
+})

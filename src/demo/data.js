@@ -26,7 +26,21 @@ export const conditions = [
   '일주일 안에 작은 시제품 시험하기',
   '처음 보는 사람도 쉽게 이해할 수 있게 만들기',
   '한 사람이 혼자서도 사용할 수 있게 만들기',
+  '예산 1만 원 안에서 해 보기',
+  '10분 안에 체험할 수 있게 만들기',
+  '1인 가구를 위한 것으로 만들기',
+  '어린이와 어르신이 함께 쓸 수 있게 만들기',
+  '쓰레기가 덜 나오게 만들기',
+  '비 오는 날에도 할 수 있게 만들기',
+  '스마트폰 하나로 시작할 수 있게 만들기',
+  '동네 가게와 함께할 수 있게 만들기',
 ]
+
+// 기획 Should "랜덤 콘셉트·조건 1개": 지금 조건과 다른 조건 하나를 뽑는다.
+export function randomCondition(current = '', random = Math.random) {
+  const pool = conditions.filter(c => c !== current)
+  return pool[Math.floor(random() * pool.length)]
+}
 export const directions = [
   { id: 'unique', label: '더 독특하게', caption: '예상 밖의 경험을 더해요' },
   { id: 'realistic', label: '더 현실적으로', caption: '작게 시험할 수 있게 해요' },
