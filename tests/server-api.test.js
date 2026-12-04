@@ -50,6 +50,14 @@ test('server error messages are shown as-is, with Retry-After for rate limits', 
   await assert.rejects(client.createIdea({ serverCategoryId: 'c', wordIds: ['a', 'b', 'c'] }), err => err.status === 429 && err.message === '요청이 많아요. 30초 뒤에 다시 시도해 주세요.')
 })
 
+test('my word is registered on the server and returned with its id', async () => {
+  const storage = memoryStorage(); storage.setItem(AUTH_KEY, JSON.stringify({ accessToken: 'A', refreshToken: 'R' }))
+  const calls = []
+  const client = createServerClient({ storage, base: 'https://x.test/team3/', fetchImpl: async (url, init) => { calls.push({ path: new URL(url).pathname, body: JSON.parse(init.body) }); return json(200, { word: { id: 'mw1', text: '우주 캠핑' }, count: 1 }) } })
+  assert.deepEqual(await client.addMyWord({ text: '우주 캠핑' }), { id: 'mw1', text: '우주 캠핑' })
+  assert.deepEqual(calls, [{ path: '/team3/app/words/mine', body: { text: '우주 캠핑' } }])
+})
+
 test('develop direction combines the user condition with the chosen direction (max 200 chars)', () => {
   assert.equal(serverDirection('혼자서도 쉽게', 'realistic'), '혼자서도 쉽게 · 더 현실적으로')
   assert.equal(serverDirection('', 'fun'), '더 재미있게')

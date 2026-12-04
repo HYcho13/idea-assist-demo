@@ -90,6 +90,8 @@ export function createServerClient({ fetchImpl = (...args) => globalThis.fetch(.
     get account() { return auth?.id || '' },
     health: signal => raw('common/health', { signal }),
     resolveCategory,
+    // 내 단어: 서버에 등록해 아이디를 받아야 고정·생성에 쓸 수 있다 (같은 글자는 같은 아이디).
+    addMyWord: ({ text, signal }) => call('app/words/mine', { method: 'POST', signal, body: { text } }).then(r => r.word),
     draw: ({ serverCategoryId, lockedWordIds = [], previousWordIds = [], signal }) => call('app/words/draw', { method: 'POST', signal, body: { categoryId: serverCategoryId, lockedWordIds, previousWordIds } }),
     createIdea: ({ serverCategoryId, wordIds, direction, signal }) => call('app/ideas', { method: 'POST', signal, body: { categoryId: serverCategoryId, wordIds, ...(direction ? { direction } : {}) } }),
     recombine: ({ serverIdeaId, signal }) => call(`app/ideas/${serverIdeaId}/recombine`, { method: 'POST', signal, body: {} }),
