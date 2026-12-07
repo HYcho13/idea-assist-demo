@@ -59,7 +59,7 @@ button:disabled { opacity: .45; }
 .status-dot { background: #007aff; }
 .local-note { color: var(--muted); border-color: var(--line); font-size: 13px; }
 .hint { color: var(--muted); font-size: 12px; }
-.app-body { padding: 24px 24px 36px; overscroll-behavior: contain; min-height: 0; scrollbar-color: #c7c7cc transparent; }
+.app-body { padding: 24px 24px 36px; overscroll-behavior: contain; min-height: 0; }
 /* Shared screen/dialog typography, including legacy loading and result selectors.
    41 logical design points means the full line height, not extra inter-line space. */
 .app-body h2, .app-body .loading-page h2, .app-body h2.idea-title, .modal h2 {
@@ -257,3 +257,11 @@ progress { accent-color: #007aff; }
 .topic-picker .primary:disabled { opacity: .45; }
 @media (hover: hover) and (pointer: fine) { .topic-choice:hover { background: #eaf2ff; } }
 @media (prefers-contrast: more) { .topic-choice { border-color: var(--line); } }
+
+/* 스크롤바: 평소에는 투명, 스크롤 영역에 마우스를 올리면 옅게 보인다. */
+.app-body, .modal, .folder-filter { scrollbar-width: thin; scrollbar-color: transparent transparent; }
+.app-body:hover, .modal:hover { scrollbar-color: #1c1c1e26 transparent; }
+.app-body::-webkit-scrollbar, .modal::-webkit-scrollbar { width: 6px; height: 6px; background: transparent; }
+.app-body::-webkit-scrollbar-track, .modal::-webkit-scrollbar-track { background: transparent; }
+.app-body::-webkit-scrollbar-thumb, .modal::-webkit-scrollbar-thumb { background: transparent; border-radius: 6px; }
+.app-body:hover::-webkit-scrollbar-thumb, .modal:hover::-webkit-scrollbar-thumb { background: #1c1c1e26; }
