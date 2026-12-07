@@ -258,10 +258,8 @@ progress { accent-color: #007aff; }
 @media (hover: hover) and (pointer: fine) { .topic-choice:hover { background: #eaf2ff; } }
 @media (prefers-contrast: more) { .topic-choice { border-color: var(--line); } }
 
-/* 스크롤바: 평소에는 투명, 스크롤 영역에 마우스를 올리면 옅게 보인다. */
-.app-body, .modal, .folder-filter { scrollbar-width: thin; scrollbar-color: transparent transparent; }
-.app-body:hover, .modal:hover { scrollbar-color: #1c1c1e26 transparent; }
-.app-body::-webkit-scrollbar, .modal::-webkit-scrollbar { width: 6px; height: 6px; background: transparent; }
-.app-body::-webkit-scrollbar-track, .modal::-webkit-scrollbar-track { background: transparent; }
-.app-body::-webkit-scrollbar-thumb, .modal::-webkit-scrollbar-thumb { background: transparent; border-radius: 6px; }
-.app-body:hover::-webkit-scrollbar-thumb, .modal:hover::-webkit-scrollbar-thumb { background: #1c1c1e26; }
+/* 스크롤바: 전체 페이지, 본문, 팝업 모두 투명하게 (스크롤은 그대로 동작). */
+html, .app-body, .modal, .folder-filter { scrollbar-width: thin; scrollbar-color: transparent transparent; }
+html::-webkit-scrollbar, .app-body::-webkit-scrollbar, .modal::-webkit-scrollbar { width: 6px; height: 6px; background: transparent; }
+html::-webkit-scrollbar-track, .app-body::-webkit-scrollbar-track, .modal::-webkit-scrollbar-track,
+html::-webkit-scrollbar-thumb, .app-body::-webkit-scrollbar-thumb, .modal::-webkit-scrollbar-thumb { background: transparent; }
