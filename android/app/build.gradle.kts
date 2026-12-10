@@ -71,6 +71,9 @@ kotlin {
     compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) }
 }
 dependencies {
+    // JVM 단위 테스트: 팀 서버 클라이언트(TeamServerApi)를 가짜 서버로 확인한다. android.jar의 org.json은 빈 껍데기라 실제 구현을 쓴다.
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
     androidTestImplementation("androidx.test:runner:1.5.2")
     androidTestImplementation("androidx.test:core:1.5.0")
     androidTestImplementation("androidx.test.ext:junit:1.1.5")

@@ -38,7 +38,7 @@ class AppStore(context: Context) {
             return "새 아이디어 ${largest+1}"
         }
         fun fresh() = JSONObject().put("version", 1).put("ideas", JSONArray()).put("folders", JSONArray().put(JSONObject().put("id", "default").put("name", "기본 폴더"))).put("customWords", JSONArray()).put("draft", JSONObject.NULL)
-        private val ideaKeys = setOf("id", "title", "name", "one_liner", "description", "steps", "used_words", "word_links", "categoryId", "category", "topic", "condition", "source", "model", "revision", "direction", "what_changed", "folderId", "savedAt", "elaboration", "elaborationSource", "elaborationModel")
+        private val ideaKeys = setOf("id", "title", "name", "one_liner", "description", "steps", "used_words", "word_links", "categoryId", "category", "topic", "condition", "source", "model", "revision", "direction", "what_changed", "folderId", "savedAt", "elaboration", "elaborationSource", "elaborationModel", "serverIdeaId", "serverCategoryId", "wordIds", "guideLabel")
         fun cleanIdea(idea: JSONObject): JSONObject {
             val result = JSONObject()
             for (key in ideaKeys) if (idea.has(key)) result.put(key, idea.get(key))
@@ -82,10 +82,16 @@ class AppStore(context: Context) {
                 require(DemoDomain.validCategory(idea.optString("categoryId")) && idea.optString("folderId") in folderIds) { "분야 또는 폴더가 올바르지 않습니다." }
                 if(idea.optString("categoryId")=="custom") DemoDomain.topic(idea.getString("topic"))
                 val words = idea.getJSONArray("used_words"); val steps = idea.getJSONArray("steps")
-                require(words.length() == 3 && steps.length() == 3) { "단어와 실행 단계는 각각 세 개여야 합니다." }
-                texts(words, 12); texts(steps)
+                // 팀 서버 아이디어는 설명 한 덩어리로 오므로 실행 단계가 없고, 서버 단어는 더 길 수 있다 (웹 storage.js와 같은 규칙).
+                val fromServer = idea.optString("serverIdeaId").isNotBlank()
+                require(words.length() == 3 && steps.length() == (if (fromServer) 0 else 3)) { "단어와 실행 단계 개수가 올바르지 않습니다." }
+                texts(words, if (fromServer) 50 else 12); texts(steps)
+                if (fromServer) idea.optJSONArray("wordIds")?.let { require(it.length() == 3) { "서버 단어 아이디는 세 개여야 합니다." }; texts(it, 100) }
                 Instant.parse(idea.getString("savedAt"))
-                idea.optJSONObject("elaboration")?.let { detail ->
+                idea.optJSONObject("elaboration")?.takeIf { it.optString("kind") == "guide" }?.let { guide ->
+                    text(guide, "label", 80); text(guide, "summary"); texts(guide.getJSONArray("requirements")); texts(guide.getJSONArray("steps"))
+                }
+                idea.optJSONObject("elaboration")?.takeIf { it.optString("kind") != "guide" }?.let { detail ->
                     listOf("target_user", "problem", "value", "first_prototype").forEach { text(detail, it) }
                     val features = detail.getJSONArray("core_features")
                     require(features.length() == 3) { "핵심 기능은 세 개여야 합니다." }

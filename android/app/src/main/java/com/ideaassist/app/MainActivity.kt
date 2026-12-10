@@ -261,8 +261,10 @@ class MainActivity : Activity() {
         scroll.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED))
         dialog.window?.setLayout(width,minOf(scroll.measuredHeight,(resources.displayMetrics.heightPixels*.85f).toInt()))
     }
-    private fun modeLabel() = when (session.engine.mode) { "cloud" -> if(session.engine.cloudProvider=="gemini") "Google Gemini" else "OpenAI"; "demo" -> "규칙 시연"; else -> "기기 내 AI · 실험" }
+    private fun modeLabel() = when (session.engine.mode) { "server" -> "팀 서버 AI"; "cloud" -> if(session.engine.cloudProvider=="gemini") "Google Gemini" else "OpenAI"; "demo" -> "규칙 시연"; else -> "기기 내 AI · 실험" }
     private fun sourceLabel(value: String) = when (value) {
+        "server-gemini" -> "팀 서버 AI · Google Gemini"
+        "server-mock" -> "팀 서버 · 시연 예시 (서버에 AI 키 없음)"
         "native-llama" -> "실제 기기 내 AI · ${AiEngine.MODEL_LABEL}"
         "cloud" -> "실제 클라우드 AI · OpenAI"
         "gemini" -> "실제 클라우드 AI · Google Gemini"
@@ -290,7 +292,7 @@ class MainActivity : Activity() {
         scroll.addView(body); root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         progressText = null
         if (session.busy) {
-            val title=when(session.operationKind) { "prepare" -> "모델을\n준비하고 있어요"; "develop" -> "아이디어를\n다듬고 있어요"; "elaborate" -> "한 걸음 더\n구체화하고 있어요"; else -> "새로운 연결을\n찾고 있어요" }
+            val title=when(session.operationKind) { "prepare" -> "모델을\n준비하고 있어요"; "draw" -> "단어를\n뽑고 있어요"; "develop" -> "아이디어를\n다듬고 있어요"; "elaborate" -> "한 걸음 더\n구체화하고 있어요"; else -> "새로운 연결을\n찾고 있어요" }
             heading(title)
             space()
             val spinner = ProgressBar(this).apply {
@@ -402,9 +404,14 @@ class MainActivity : Activity() {
     }
     private fun start(id: String, topic: String = "") {
         session.categoryId = id; session.topic = topic; session.locks.clear()
-        session.words = DemoDomain.draw(id, emptyList(), emptySet(), emptyList(), false)
         session.condition = ""
         session.current = null; session.prior = null; session.dirty = false; session.screen = "words"
+        if (session.engine.mode == "server") {
+            // 팀 서버 모드: 단어도 서버 DB에서 받는다. 받기 전까지는 이전 단어 아이디를 쓰지 않는다.
+            session.wordIds = emptyList(); session.serverCategoryId = ""
+            persist(); session.drawFromServer(reset = true); return
+        }
+        session.words = DemoDomain.draw(id, emptyList(), emptySet(), emptyList(), false)
         persist(); render()
     }
     private fun showTopicPicker() {
@@ -509,7 +516,7 @@ class MainActivity : Activity() {
         session.words.forEachIndexed { i, word ->
             val item = column().apply { gravity = Gravity.CENTER; background = touchSurface(if (i in session.locks) ApplePalette.tint else Color.WHITE, 20); setPadding(dp(5), dp(18), dp(5), dp(18)); minimumHeight = dp(144) }
             item.background = outlined(if (i in session.locks) ApplePalette.tint else Color.WHITE, i in session.locks)
-            item.addView(label(DemoDomain.roles[i], 12f, color = muted)); space(item, 16); item.addView(label(word, 21f, true)); space(item, 16)
+            item.addView(label(if (session.engine.mode == "server") "단어 ${i + 1}" else DemoDomain.roles[i], 12f, color = muted)); space(item, 16); item.addView(label(word, 21f, true)); space(item, 16)
             item.addView(label(if (i in session.locks) "고정됨" else "터치해서 고정", 10f, color = green))
             item.contentDescription = "$word ${if (i in session.locks) "고정 해제" else "고정"}"
             item.setOnClickListener {
@@ -536,6 +543,7 @@ class MainActivity : Activity() {
         conditionPanel.addView(label("비워 두어도 생성할 수 있어요.",12f,color=muted)); conditionPanel.addView(conditionCount)
         body.addView(conditionPanel); space()
         button(body, "다시 뽑기") {
+            if (session.engine.mode == "server") { session.drawFromServer(reset = !session.serverWordsReady()); return@button }
             session.words = DemoDomain.draw(session.categoryId, session.words, session.locks, emptyList(), false)
             persist(); render()
         }
@@ -572,6 +580,7 @@ class MainActivity : Activity() {
         button(body, "선택한 단어 적용하기", true) {
             require(selectedCustom.isNotEmpty()) { "단어를 먼저 선택해 주세요." }
             val selected = selectedCustom.toList(); val locked = selected.indices.toSet()
+            if (session.engine.mode == "server") { session.drawFromServer(custom = selected); return@button }
             session.words = DemoDomain.draw(session.categoryId, selected + List(3 - selected.size) { "" }, locked, emptyList(), false)
             session.locks.clear(); session.locks.addAll(locked); persist(); go("words")
         }
@@ -585,8 +594,8 @@ class MainActivity : Activity() {
         val content = column().apply { background = shape(Color.WHITE,20); setPadding(dp(20),dp(20),dp(20),dp(20)) }
         content.addView(label("아이디어 설명",13f,true,muted)); space(content,10)
         content.addView(label(idea.optString("description"),15f).apply { setLineSpacing(0f,1.65f); setTextIsSelectable(true) }); space(content,20)
-        content.addView(label("작게 시작하는 방법",13f,true,muted)); space(content,12)
         val steps = idea.getJSONArray("steps")
+        if (steps.length() > 0) { content.addView(label("작게 시작하는 방법",13f,true,muted)); space(content,12) }
         for (i in 0 until steps.length()) {
             val row = LinearLayout(this).apply { gravity = Gravity.TOP }
             row.addView(label("${i+1}",12f,true,green).apply { gravity = Gravity.CENTER; background = shape(ApplePalette.tint,12) }, LinearLayout.LayoutParams(dp(24),dp(24)))
@@ -626,7 +635,9 @@ class MainActivity : Activity() {
         body.addView(confirmation)
         space()
         button(body, "이 아이디어 저장하기", true) { openSave() }
-        button(body, if (idea.has("elaboration")) "구체화 내용 보기" else "한 걸음 더 구체화하기") {
+        val elaborateTitle = if (idea.optString("serverIdeaId").isNotBlank()) idea.optString("guideLabel", "실행 계획").ifBlank { "실행 계획" } + if (idea.has("elaboration")) " 보기" else " 만들기"
+            else if (idea.has("elaboration")) "구체화 내용 보기" else "한 걸음 더 구체화하기"
+        button(body, elaborateTitle) {
             if (idea.has("elaboration")) go("elaborate") else generate("elaborate")
         }
         textAction(body, "같은 단어로 다시 만들기") { guarded { generate() } }
@@ -643,6 +654,14 @@ class MainActivity : Activity() {
         heading("아이디어를\n한 걸음 더", idea.optString("title"))
         wordTags()
         card("입력한 생성 조건", idea.optString("condition").ifBlank { "입력한 조건 없음" })
+        if (detail.optString("kind") == "guide") {
+            card(detail.optString("label", "실행 계획"), detail.optString("summary"))
+            detail.optJSONArray("requirements")?.takeIf { it.length() > 0 }?.let { card(detail.optString("requirementsLabel", "준비할 것"), arrayText(it)) }
+            detail.optJSONArray("steps")?.takeIf { it.length() > 0 }?.let { card("단계", arrayText(it)) }
+            body.addView(label("팀 서버가 만든 초안입니다. 실제 필요와 실행 조건은 직접 확인해 주세요.", 12f, color = muted))
+            button(body, "가이드까지 저장하기", true) { openSave() }
+            return
+        }
         listOf("target_user" to "누구를 위한 아이디어인가", "problem" to "어떤 불편을 해결하나", "value" to "이 조합의 가치").forEach { (key, name) -> card(name, detail.getString(key)) }
         card("핵심 기능 3개", arrayText(detail.getJSONArray("core_features")))
         card("첫 프로토타입", detail.getString("first_prototype")); card("먼저 확인할 위험", arrayText(detail.getJSONArray("risks")))
@@ -742,7 +761,10 @@ class MainActivity : Activity() {
     private fun settingsScreen() {
         body.addView(label("CHOOSE YOUR ENGINE",11f,true,green)); space(height=8)
         body.addView(titleLabel("생각을 만드는 방식")); space()
-        body.addView(label("규칙 시연, 이 기기의 AI, 클라우드 AI 중 직접 선택하세요.",14f,color=muted)); space(height=24)
+        body.addView(label("팀 서버, 규칙 시연, 이 기기의 AI, 클라우드 AI 중 직접 선택하세요.",14f,color=muted)); space(height=24)
+        engineChoice("팀 서버 AI","팀 백엔드가 단어 추출·생성 · 키 입력 없음",11,session.engine.mode=="server") {
+            session.engine.mode="server"; session.preferences.edit().putString("mode","server").apply(); render()
+        }
         engineChoice("간편 시연","규칙 조합 · 즉시 사용 · AI 추론 없음",4,session.engine.mode=="demo") {
             session.engine.mode="demo"; session.preferences.edit().putString("mode","demo").apply(); render()
         }
@@ -907,6 +929,9 @@ class MainActivity : Activity() {
                 canvas.drawRoundRect(5f,5f,19f,19f,3f,3f,paint)
                 canvas.drawRoundRect(9f,9f,15f,15f,1f,1f,paint)
                 for(v in listOf(8f,12f,16f)) { path.moveTo(v,2f);path.lineTo(v,5f);path.moveTo(v,19f);path.lineTo(v,22f);path.moveTo(2f,v);path.lineTo(5f,v);path.moveTo(19f,v);path.lineTo(22f,v) }
+            } else if(kind==11) {
+                canvas.drawRoundRect(3f,3f,21f,10f,2f,2f,paint); canvas.drawRoundRect(3f,14f,21f,21f,2f,2f,paint)
+                path.moveTo(7f,6.5f); path.lineTo(8f,6.5f); path.moveTo(7f,17.5f); path.lineTo(8f,17.5f)
             } else if(kind==6) {
                 path.moveTo(7f,19f);path.cubicTo(0f,19f,0f,10f,6f,10f);path.cubicTo(5f,2f,18f,2f,18f,10f);path.cubicTo(25f,10f,25f,19f,18f,19f);path.close()
             } else {
