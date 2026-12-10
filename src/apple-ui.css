@@ -236,6 +236,14 @@ progress { accent-color: #007aff; }
   .generation-spinner { animation: none; }
 }
 .loading-page .word-tags { margin: 10px 0; }
+/* 팀 서버 스트리밍: 생성 중인 글 미리보기 */
+.stream-preview { width: 100%; text-align: left; background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 16px; margin: 16px 0 12px; max-height: 46vh; overflow-y: auto; }
+.stream-preview h3 { font-size: 17px; line-height: 1.45; margin: 0 0 8px; overflow-wrap: anywhere; }
+.stream-preview p { font-size: 14px; line-height: 1.75; color: var(--muted); margin: 0; white-space: pre-line; overflow-wrap: anywhere; }
+.stream-caret { display: inline-block; width: 2px; height: 1em; margin-left: 2px; vertical-align: text-bottom; background: #007aff; animation: pulse 1s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .stream-caret { animation: none; }
+}
 .waiting-note { font-size: 12px; line-height: 1.6; color: var(--muted); margin: 20px 0 0; }
 .field select { width: 100%; min-height: 48px; padding: 12px; border: 1px solid #e5e5ea; border-radius: 12px; font: inherit; font-size: 16px; background: #fff; color: #1c1c1e; }
 /* A scrollable dialog keeps all actions reachable when the mobile keyboard opens. */

@@ -91,3 +91,44 @@ test('random condition picks one condition that differs from the current one', a
   }
   assert.equal(randomCondition('', () => 0), conditions[0])
 })
+
+const ndjson = (chunks, status = 200) => {
+  const encoder = new TextEncoder()
+  const body = new ReadableStream({ start(controller) { chunks.forEach(c => controller.enqueue(encoder.encode(c))); controller.close() } })
+  return { ok: status < 400, status, headers: { get: () => null }, body, text: async () => chunks.join('') }
+}
+
+test('streaming generation reports partial text as it arrives and returns the saved idea', async () => {
+  const storage = memoryStorage(); storage.setItem(AUTH_KEY, JSON.stringify({ accessToken: 'A', refreshToken: 'R', id: 'guest_x' }))
+  const paths = []
+  const lines = [{ type: 'delta', title: '노을', content: '' }, { type: 'delta', title: '노을 감자 캠프', content: '캠핑장에서' }, { type: 'done', idea: dto, cached: false }].map(l => JSON.stringify(l) + '\n').join('')
+  // 줄 중간에서 잘린 조각도 이어 붙여 읽어야 한다.
+  const chunks = [lines.slice(0, 17), lines.slice(17, 60), lines.slice(60)]
+  const client = createServerClient({ storage, base: 'https://x.test/team3/', fetchImpl: async url => { paths.push(new URL(url).pathname); return ndjson(chunks) } })
+  const seen = []
+  const result = await client.createIdea({ serverCategoryId: 'c', wordIds: ['w1', 'w2', 'w3'], onPartial: p => seen.push(p) })
+  assert.deepEqual(paths, ['/team3/app/ideas/stream'])
+  assert.deepEqual(seen, [{ title: '노을', content: '' }, { title: '노을 감자 캠프', content: '캠핑장에서' }])
+  assert.equal(result.idea.id, 'srv-1'); assert.equal(result.cached, false)
+})
+
+test('an error line after streaming started becomes a ServerError', async () => {
+  const storage = memoryStorage(); storage.setItem(AUTH_KEY, JSON.stringify({ accessToken: 'A', refreshToken: 'R', id: 'guest_x' }))
+  const client = createServerClient({ storage, base: 'https://x.test/', fetchImpl: async () => ndjson([JSON.stringify({ type: 'delta', title: 't', content: 'c' }) + '\n' + JSON.stringify({ type: 'error', code: 1110, message: 'AI 응답 시간이 초과되었습니다.' }) + '\n']) })
+  await assert.rejects(client.recombine({ serverIdeaId: 'srv-1', onPartial: () => {} }), err => err.code === 1110 && err.message === 'AI 응답 시간이 초과되었습니다.')
+})
+
+test('a stream cut before the done line is an error', async () => {
+  const storage = memoryStorage(); storage.setItem(AUTH_KEY, JSON.stringify({ accessToken: 'A', refreshToken: 'R', id: 'guest_x' }))
+  const client = createServerClient({ storage, base: 'https://x.test/', fetchImpl: async () => ndjson([JSON.stringify({ type: 'delta', title: 't', content: 'c' }) + '\n']) })
+  await assert.rejects(client.createIdea({ serverCategoryId: 'c', wordIds: ['a', 'b', 'c'], onPartial: () => {} }), /끊겼어요/)
+})
+
+test('falls back to the normal endpoint when the server has no streaming API yet', async () => {
+  const storage = memoryStorage(); storage.setItem(AUTH_KEY, JSON.stringify({ accessToken: 'A', refreshToken: 'R', id: 'guest_x' }))
+  const paths = []
+  const client = createServerClient({ storage, base: 'https://x.test/', fetchImpl: async url => { const path = new URL(url).pathname; paths.push(path); return path.endsWith('/stream') ? json(404, { code: 1102 }) : json(201, { idea: dto, cached: false }) } })
+  const result = await client.recombine({ serverIdeaId: 'srv-1', onPartial: () => {} })
+  assert.deepEqual(paths, ['/app/ideas/srv-1/recombine/stream', '/app/ideas/srv-1/recombine'])
+  assert.equal(result.idea.id, 'srv-1')
+})

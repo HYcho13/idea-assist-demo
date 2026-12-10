@@ -45,6 +45,9 @@ class MainActivity : Activity() {
     private lateinit var body: LinearLayout
     private lateinit var root: LinearLayout
     private var progressText: TextView? = null
+    private var previewBox: LinearLayout? = null
+    private var previewTitle: TextView? = null
+    private var previewBody: TextView? = null
     private var listener: ((String) -> Unit)? = null
     private val selectedCustom = linkedSetOf<String>()
     private var saveName = ""
@@ -76,6 +79,7 @@ class MainActivity : Activity() {
         topicInput = session.topic
         listener = { event ->
             if (event == "progress") progressText?.text = session.status
+            else if (event == "preview") showPreview()
             else {
                 if (pendingElaboration && !session.busy && session.error.isBlank() && session.current?.has("elaboration") == true) {
                     session.screen = "elaborate"; pendingElaboration = false
@@ -110,6 +114,12 @@ class MainActivity : Activity() {
         }
     }
     private fun dp(n: Int) = (n * resources.displayMetrics.density).toInt()
+    private fun showPreview() {
+        val (title, content) = session.preview ?: return
+        previewBox?.visibility = View.VISIBLE
+        previewTitle?.text = title
+        previewBody?.text = content + " ▍"
+    }
     private fun shape(color: Int, radius: Int = 18): Drawable = GradientDrawable().apply {
         setColor(color); cornerRadius = dp(radius).toFloat()
     }
@@ -291,6 +301,7 @@ class MainActivity : Activity() {
         body = column().apply { setPadding(dp(24), dp(18), dp(24), dp(32)) }
         scroll.addView(body); root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         progressText = null
+        previewBox = null; previewTitle = null; previewBody = null
         if (session.busy) {
             val title=when(session.operationKind) { "prepare" -> "모델을\n준비하고 있어요"; "draw" -> "단어를\n뽑고 있어요"; "develop" -> "아이디어를\n다듬고 있어요"; "elaborate" -> "한 걸음 더\n구체화하고 있어요"; else -> "새로운 연결을\n찾고 있어요" }
             heading(title)
@@ -305,6 +316,16 @@ class MainActivity : Activity() {
             if(session.operationKind=="prepare") {
                 progressText = label(session.status, 15f).also { body.addView(it) }
                 space()
+            }
+            if(session.engine.mode=="server" && session.operationKind in setOf("generate","develop")) {
+                // 팀 서버가 생성 중인 글을 보내 주면 여기에 바로바로 보여 준다.
+                val box = column().apply { background = shape(Color.WHITE, 20); setPadding(dp(20), dp(16), dp(20), dp(16)); visibility = View.GONE }
+                previewTitle = label("", 18f, true).also { box.addView(it) }
+                space(box, 10)
+                previewBody = label("", 15f, color = muted).apply { setLineSpacing(0f, 1.6f) }.also { box.addView(it) }
+                body.addView(box, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
+                previewBox = box
+                showPreview()
             }
             if(session.engine.mode=="cloud") {
                 body.addView(label("취소해도 이미 처리된 요청에는 비용이 발생할 수 있어요.",12f,color=muted))
