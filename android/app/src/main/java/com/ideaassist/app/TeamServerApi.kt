@@ -19,6 +19,17 @@ class TeamServerApi(
     /** 요청 하나를 보내고 (상태 코드, 본문, Retry-After)를 돌려준다. 테스트에서는 가짜로 바꿔 끼운다. */
     fun interface Transport {
         fun send(method: String, url: String, body: String?, token: String?): Response
+
+        /**
+         * 스트리밍(NDJSON) 요청: 성공(2xx)이면 받은 줄마다 onLine을 부르고 빈 본문을 돌려준다. 실패면 send와 같다.
+         * 기본 구현은 한 번에 받은 본문을 줄로 나눈다(테스트용 가짜 전송).
+         */
+        fun sendStreaming(method: String, url: String, body: String?, token: String?, onLine: (String) -> Unit): Response {
+            val response = send(method, url, body, token)
+            if (response.status !in 200..299) return response
+            response.body.lineSequence().forEach(onLine)
+            return Response(response.status, "", response.retryAfter)
+        }
     }
     data class Response(val status: Int, val body: String, val retryAfter: String? = null)
 
@@ -48,13 +59,43 @@ class TeamServerApi(
         } catch (failure: IOException) {
             throw ServerException("팀 서버에 연결하지 못했어요. 인터넷 연결이나 서버 상태를 확인해 주세요.", 0)
         }
-        val data = runCatching { if (response.body.isBlank()) JSONObject() else JSONObject(response.body) }.getOrNull()
-        if (response.status !in 200..299) {
-            val message = data?.optString("message")?.takeIf { it.isNotBlank() } ?: "팀 서버 요청이 실패했어요. (HTTP ${response.status})"
-            val withRetry = if (response.status == 429 && !response.retryAfter.isNullOrBlank()) "$message ${response.retryAfter}초 뒤에 다시 시도해 주세요." else message
-            throw ServerException(withRetry, response.status, data?.optString("code")?.takeIf { it.isNotBlank() })
-        }
+        val data = parse(response.body)
+        if (response.status !in 200..299) fail(response, data)
         return data ?: throw ServerException("팀 서버 응답을 읽지 못했어요.", response.status)
+    }
+
+    private fun parse(body: String) = runCatching { if (body.isBlank()) JSONObject() else JSONObject(body) }.getOrNull()
+
+    private fun fail(response: Response, data: JSONObject?): Nothing {
+        val message = data?.optString("message")?.takeIf { it.isNotBlank() } ?: "팀 서버 요청이 실패했어요. (HTTP ${response.status})"
+        val withRetry = if (response.status == 429 && !response.retryAfter.isNullOrBlank()) "$message ${response.retryAfter}초 뒤에 다시 시도해 주세요." else message
+        throw ServerException(withRetry, response.status, data?.optString("code")?.takeIf { it.isNotBlank() })
+    }
+
+    /** NDJSON 스트림: delta 줄은 onPartial(제목, 본문)로 넘기고 done 줄의 결과를 돌려준다. */
+    private fun rawStream(path: String, body: JSONObject, token: String, onPartial: (String, String) -> Unit): JSONObject {
+        var done: JSONObject? = null
+        val response = try {
+            transport.sendStreaming("POST", url(path), body.toString(), token) { line ->
+                if (line.isBlank()) return@sendStreaming
+                val event = parse(line) ?: throw ServerException("팀 서버 응답을 읽지 못했어요.", 200)
+                when (event.optString("type")) {
+                    "delta" -> onPartial(event.optString("title"), event.optString("content"))
+                    "done" -> done = event
+                    "error" -> {
+                        val message = event.optString("message").ifBlank { "팀 서버에서 생성하지 못했어요." }
+                        val retry = event.optString("retryAfter").takeIf { it.isNotBlank() && it != "null" }
+                        throw ServerException(if (retry != null) "$message ${retry}초 뒤에 다시 시도해 주세요." else message, if (event.optInt("code") == 1107) 429 else 502, event.optString("code"))
+                    }
+                }
+            }
+        } catch (failure: ServerException) {
+            throw failure
+        } catch (failure: IOException) {
+            throw ServerException("팀 서버 연결이 중간에 끊겼어요. 다시 시도해 주세요.", 0)
+        }
+        if (response.status !in 200..299) fail(response, parse(response.body))
+        return done ?: throw ServerException("팀 서버 응답이 중간에 끊겼어요. 다시 시도해 주세요.", 0)
     }
 
     // 브라우저(앱 설치)마다 일회용 게스트 계정을 만들어 로그인 화면 없이 쓴다 (웹과 같은 ADR-008).
@@ -69,11 +110,13 @@ class TeamServerApi(
         return value
     }
 
+    private fun call(method: String, path: String, body: JSONObject? = null): JSONObject = authed { token -> raw(method, path, body, token) }
+
     @Synchronized
-    private fun call(method: String, path: String, body: JSONObject? = null): JSONObject {
+    private fun authed(request: (String) -> JSONObject): JSONObject {
         val current = auth ?: signInAsGuest()
         try {
-            return raw(method, path, body, current.getString("accessToken"))
+            return request(current.getString("accessToken"))
         } catch (failure: ServerException) {
             if (failure.status != 401) throw failure
         }
@@ -84,7 +127,18 @@ class TeamServerApi(
         } catch (_: ServerException) {
             auth = null; tokens.write(null); signInAsGuest()
         }
-        return raw(method, path, body, renewed.getString("accessToken"))
+        return request(renewed.getString("accessToken"))
+    }
+
+    /** onPartial이 있으면 스트리밍 API를 쓰고, 서버에 아직 없으면(404·405) 일반 생성으로 다시 요청한다. */
+    private fun generate(path: String, body: JSONObject, onPartial: ((String, String) -> Unit)?): JSONObject {
+        if (onPartial == null) return call("POST", path, body)
+        return try {
+            authed { token -> rawStream("$path/stream", body, token, onPartial) }
+        } catch (failure: ServerException) {
+            if (failure.status != 404 && failure.status != 405) throw failure
+            call("POST", path, body)
+        }
     }
 
     fun categories(): List<Category> = categoryCache ?: call("GET", "app/categories").optJSONArray("items").orEmpty().map { item ->
@@ -110,11 +164,13 @@ class TeamServerApi(
     /** 내 단어는 서버에 등록해 아이디를 받아야 고정·생성에 쓸 수 있다 (같은 글자는 같은 아이디). */
     fun addMyWord(text: String): Word = call("POST", "app/words/mine", JSONObject().put("text", text)).getJSONObject("word").toWord()
 
-    fun createIdea(serverCategoryId: String, wordIds: List<String>, direction: String = ""): Idea =
-        call("POST", "app/ideas", JSONObject().put("categoryId", serverCategoryId).put("wordIds", JSONArray(wordIds)).apply { if (direction.isNotBlank()) put("direction", direction) })
+    /** onPartial(제목, 본문)을 주면 생성 중인 글을 받는 대로 알려 준다(작업 스레드에서 불린다). */
+    fun createIdea(serverCategoryId: String, wordIds: List<String>, direction: String = "", onPartial: ((String, String) -> Unit)? = null): Idea =
+        generate("app/ideas", JSONObject().put("categoryId", serverCategoryId).put("wordIds", JSONArray(wordIds)).apply { if (direction.isNotBlank()) put("direction", direction) }, onPartial)
             .getJSONObject("idea").toIdea()
 
-    fun recombine(serverIdeaId: String): Idea = call("POST", "app/ideas/$serverIdeaId/recombine", JSONObject()).getJSONObject("idea").toIdea()
+    fun recombine(serverIdeaId: String, onPartial: ((String, String) -> Unit)? = null): Idea =
+        generate("app/ideas/$serverIdeaId/recombine", JSONObject(), onPartial).getJSONObject("idea").toIdea()
 
     fun guide(serverIdeaId: String): Guide = call("POST", "app/ideas/$serverIdeaId/guide", JSONObject()).getJSONObject("guide").let { guide ->
         Guide(
@@ -184,6 +240,32 @@ class HttpTransport(private val timeoutMs: Int = 15_000) : TeamServerApi.Transpo
             val stream = if (status in 200..299) connection.inputStream else connection.errorStream
             val text = stream?.use { String(it.readBytes(), Charsets.UTF_8) }.orEmpty()
             return TeamServerApi.Response(status, text, connection.getHeaderField("Retry-After"))
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    override fun sendStreaming(method: String, url: String, body: String?, token: String?, onLine: (String) -> Unit): TeamServerApi.Response {
+        val connection = URL(url).openConnection() as HttpURLConnection
+        try {
+            connection.requestMethod = method
+            connection.connectTimeout = timeoutMs
+            // 줄 사이 최대 대기 시간. 서버 전체 제한(20초)보다 조금 길게 둔다.
+            connection.readTimeout = timeoutMs + 10_000
+            connection.setRequestProperty("Accept", "application/x-ndjson")
+            token?.let { connection.setRequestProperty("Authorization", "Bearer $it") }
+            if (body != null) {
+                connection.doOutput = true
+                connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            }
+            val status = connection.responseCode
+            if (status !in 200..299) {
+                val text = connection.errorStream?.use { String(it.readBytes(), Charsets.UTF_8) }.orEmpty()
+                return TeamServerApi.Response(status, text, connection.getHeaderField("Retry-After"))
+            }
+            connection.inputStream.bufferedReader(Charsets.UTF_8).useLines { lines -> lines.forEach(onLine) }
+            return TeamServerApi.Response(status, "")
         } finally {
             connection.disconnect()
         }

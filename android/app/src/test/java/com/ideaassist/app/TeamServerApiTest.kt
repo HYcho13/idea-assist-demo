@@ -132,6 +132,71 @@ class TeamServerApiTest {
         assertNotNull(TeamServerApi.firstSentence(""))
     }
 
+    private val savedTokens get() = MemoryTokens("{\"accessToken\":\"saved\",\"refreshToken\":\"r\",\"id\":\"guest_a\"}")
+    private fun doneLine() = JSONObject(IDEA).put("type", "done").toString()
+
+    @Test fun `streaming generation reports partial text and returns the saved idea`() {
+        val server = FakeServer()
+        val lines = listOf("{\"type\":\"delta\",\"title\":\"새벽\",\"content\":\"\"}", "{\"type\":\"delta\",\"title\":\"새벽 김치 캠핑\",\"content\":\"설명\"}", doneLine())
+        server.on("POST", "app/ideas/stream", ok(lines.joinToString("\n")))
+        val api = TeamServerApi(BASE, savedTokens, server)
+        val seen = mutableListOf<Pair<String, String>>()
+
+        val idea = api.createIdea("c1", listOf("w1", "w2", "w3"), onPartial = { t, c -> seen += t to c })
+
+        assertEquals(listOf("app/ideas/stream"), server.calls.map { it.second })
+        assertEquals(listOf("새벽" to "", "새벽 김치 캠핑" to "설명"), seen)
+        assertEquals("i1", idea.id)
+    }
+
+    @Test fun `error line after streaming started becomes a ServerException`() {
+        val server = FakeServer()
+        server.on("POST", "app/ideas/i1/recombine/stream", ok("{\"type\":\"delta\",\"title\":\"t\",\"content\":\"c\"}\n{\"type\":\"error\",\"code\":1110,\"message\":\"AI 응답 시간이 초과되었습니다.\"}"))
+        val api = TeamServerApi(BASE, savedTokens, server)
+        try {
+            api.recombine("i1") { _, _ -> }
+            fail("expected error")
+        } catch (failure: TeamServerApi.ServerException) {
+            assertEquals("AI 응답 시간이 초과되었습니다.", failure.message)
+            assertEquals("1110", failure.code)
+        }
+    }
+
+    @Test fun `stream cut before the done line is an error`() {
+        val server = FakeServer()
+        server.on("POST", "app/ideas/stream", ok("{\"type\":\"delta\",\"title\":\"t\",\"content\":\"c\"}"))
+        val api = TeamServerApi(BASE, savedTokens, server)
+        try {
+            api.createIdea("c1", listOf("w1", "w2", "w3")) { _, _ -> }
+            fail("expected error")
+        } catch (failure: TeamServerApi.ServerException) {
+            assertTrue(failure.message!!.contains("끊겼어요"))
+        }
+    }
+
+    @Test fun `falls back to the normal endpoint when the server has no streaming API`() {
+        val server = FakeServer()
+        server.on("POST", "app/ideas/i1/recombine/stream", TeamServerApi.Response(405, "{\"code\":9997}"))
+        server.on("POST", "app/ideas/i1/recombine", TeamServerApi.Response(201, IDEA))
+        val api = TeamServerApi(BASE, savedTokens, server)
+
+        val idea = api.recombine("i1") { _, _ -> }
+
+        assertEquals(listOf("app/ideas/i1/recombine/stream", "app/ideas/i1/recombine"), server.calls.map { it.second })
+        assertEquals("i1", idea.id)
+    }
+
+    @Test fun `expired token is refreshed for streaming too`() {
+        val server = FakeServer()
+        server.on("POST", "app/ideas/stream", TeamServerApi.Response(401, "{}"), ok(doneLine()))
+        server.on("POST", "app/user/refresh-token", ok("{\"accessToken\":\"fresh\"}"))
+        val api = TeamServerApi(BASE, savedTokens, server)
+
+        api.createIdea("c1", listOf("w1", "w2", "w3")) { _, _ -> }
+
+        assertEquals(listOf("saved", null, "fresh"), server.calls.map { it.third })
+    }
+
     companion object {
         const val BASE = "https://example.test/team3/"
         const val IDEA = "{\"idea\":{\"id\":\"i1\",\"categoryId\":\"c1\",\"words\":[{\"id\":\"w1\",\"text\":\"김치\"},{\"id\":\"w2\",\"text\":\"캠핑\"},{\"id\":\"w3\",\"text\":\"새벽\"}],\"direction\":\"\",\"title\":\"새벽 김치 캠핑\",\"content\":\"설명입니다.\",\"parentIdeaId\":null,\"source\":\"mock\",\"hasRecipe\":false,\"createdAt\":\"2026-12-10T00:00:00Z\",\"guideLabel\":\"만드는 법\"},\"cached\":false}"

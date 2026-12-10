@@ -44,6 +44,10 @@ class AppSession private constructor(context: Context) {
         private set
     var status = ""
         private set
+    /** 팀 서버가 보내 주는 생성 중인 (제목, 본문). 생성이 끝나면 비운다. */
+    var preview: Pair<String, String>? = null
+        private set
+    private var previewSink: (String, String) -> Unit = { _, _ -> }
     var error = store.loadError ?: ""
     var listener: ((String) -> Unit)? = null
     private val handler = Handler(Looper.getMainLooper())
@@ -215,8 +219,10 @@ class AppSession private constructor(context: Context) {
         // 같은 단어로 다시 만들기는 서버의 recombine(새 변형)을, 나머지는 새 생성을 부른다. 같은 입력은 서버가 캐시로 돌려준다.
         val again = type == "generate" && before?.optString("serverIdeaId")?.isNotBlank() == true &&
             before.optJSONArray("wordIds")?.let { ids -> (0 until ids.length()).map { ids.getString(it) } } == inputIds
-        val idea = if (again) server.recombine(before!!.getString("serverIdeaId"))
-            else server.createIdea(inputServerCategory, inputIds, TeamServerApi.direction(inputCondition, if (type == "develop") directionLabel else null))
+        // 생성 중인 글은 받는 대로 대기 화면에 보여 준다.
+        val onPartial = previewSink
+        val idea = if (again) server.recombine(before!!.getString("serverIdeaId"), onPartial)
+            else server.createIdea(inputServerCategory, inputIds, TeamServerApi.direction(inputCondition, if (type == "develop") directionLabel else null), onPartial)
         return serverIdeaJson(idea, inputCategory, category, inputTopic, inputCondition, type, before, direction)
     }
 
@@ -273,14 +279,15 @@ class AppSession private constructor(context: Context) {
         if (busy) return
         val ticket = ++operation
         operationKind = kind
-        busy = true; status = initialStatus; error = ""
+        busy = true; status = initialStatus; error = ""; preview = null
+        previewSink = { title, content -> handler.post { if (ticket == operation) { preview = title to content; listener?.invoke("preview") } } }
         notifyChanged()
         future = executor.submit {
             try {
                 val value = task { update -> handler.post { if (ticket == operation) { status = update; listener?.invoke("progress") } } }
                 handler.post {
                     if (ticket == operation) {
-                        busy = false; status = if (value == null) "로컬 AI 모델이 준비되었습니다." else ""
+                        busy = false; preview = null; status = if (value == null) "로컬 AI 모델이 준비되었습니다." else ""
                         if (value != null) { prior = current; current = value; dirty = true; screen = "result" }
                         try { persist() } catch (failure: Exception) { error = failure.message ?: "임시 결과를 저장하지 못했습니다." }
                         notifyChanged()
