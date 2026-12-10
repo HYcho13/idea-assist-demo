@@ -22,7 +22,7 @@ export function createServerClient({ fetchImpl = (...args) => globalThis.fetch(.
   const writeAuth = value => { try { value ? storage?.setItem(AUTH_KEY, JSON.stringify(value)) : storage?.removeItem(AUTH_KEY) } catch { /* memory only */ } }
   let auth = readAuth()
 
-  async function raw(path, { method = 'GET', body, signal, token } = {}) {
+  async function raw(path, { method = 'GET', body, signal, token, onPartial } = {}) {
     let response
     try {
       response = await fetchImpl(apiUrl(path, base), { method, signal, headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: body ? JSON.stringify(body) : undefined })
@@ -30,6 +30,7 @@ export function createServerClient({ fetchImpl = (...args) => globalThis.fetch(.
       if (failure?.name === 'AbortError') throw failure
       throw new ServerError('팀 서버에 연결하지 못했어요. 인터넷 연결이나 서버 상태를 확인해 주세요.', 0)
     }
+    if (response.ok && onPartial) return readStream(response, onPartial)
     const text = await response.text()
     let data = null
     try { data = text ? JSON.parse(text) : null } catch { data = null }
@@ -86,6 +87,16 @@ export function createServerClient({ fetchImpl = (...args) => globalThis.fetch(.
     return found
   }
 
+  // 스트리밍 생성: 서버가 아직 스트리밍 API를 모르면(404·405) 일반 생성으로 한 번 다시 요청한다.
+  async function generate(path, body, { signal, onPartial } = {}) {
+    if (!onPartial) return call(path, { method: 'POST', signal, body })
+    try { return await call(`${path}/stream`, { method: 'POST', signal, body, onPartial }) }
+    catch (failure) {
+      if (failure?.status !== 404 && failure?.status !== 405) throw failure
+      return call(path, { method: 'POST', signal, body })
+    }
+  }
+
   return {
     get account() { return auth?.id || '' },
     health: signal => raw('common/health', { signal }),
@@ -93,10 +104,43 @@ export function createServerClient({ fetchImpl = (...args) => globalThis.fetch(.
     // 내 단어: 서버에 등록해 아이디를 받아야 고정·생성에 쓸 수 있다 (같은 글자는 같은 아이디).
     addMyWord: ({ text, signal }) => call('app/words/mine', { method: 'POST', signal, body: { text } }).then(r => r.word),
     draw: ({ serverCategoryId, lockedWordIds = [], previousWordIds = [], signal }) => call('app/words/draw', { method: 'POST', signal, body: { categoryId: serverCategoryId, lockedWordIds, previousWordIds } }),
-    createIdea: ({ serverCategoryId, wordIds, direction, signal }) => call('app/ideas', { method: 'POST', signal, body: { categoryId: serverCategoryId, wordIds, ...(direction ? { direction } : {}) } }),
-    recombine: ({ serverIdeaId, signal }) => call(`app/ideas/${serverIdeaId}/recombine`, { method: 'POST', signal, body: {} }),
+    // onPartial({ title, content })를 주면 생성 중인 글을 받는 대로 알려 준다.
+    createIdea: ({ serverCategoryId, wordIds, direction, signal, onPartial }) => generate('app/ideas', { categoryId: serverCategoryId, wordIds, ...(direction ? { direction } : {}) }, { signal, onPartial }),
+    recombine: ({ serverIdeaId, signal, onPartial }) => generate(`app/ideas/${serverIdeaId}/recombine`, {}, { signal, onPartial }),
     guide: ({ serverIdeaId, signal }) => call(`app/ideas/${serverIdeaId}/guide`, { method: 'POST', signal, body: {} }),
   }
+}
+
+// NDJSON 스트림(/app/ideas/stream)을 읽는다: delta 줄은 onPartial로, done 줄은 { idea, cached }로 반환한다.
+export async function readStream(response, onPartial) {
+  let result = null
+  const handle = line => {
+    if (!line.trim()) return
+    let event
+    try { event = JSON.parse(line) } catch { throw new ServerError('팀 서버 응답을 읽지 못했어요.', response.status) }
+    if (event.type === 'delta') onPartial({ title: event.title || '', content: event.content || '' })
+    else if (event.type === 'done') result = { idea: event.idea, cached: !!event.cached }
+    else if (event.type === 'error') {
+      const message = event.message || '팀 서버에서 생성하지 못했어요.'
+      throw new ServerError(event.retryAfter ? `${message} ${event.retryAfter}초 뒤에 다시 시도해 주세요.` : message, event.code === 1107 ? 429 : 502, event.code)
+    }
+  }
+  const reader = response.body?.getReader?.()
+  if (!reader) (await response.text()).split('\n').forEach(handle)
+  else {
+    const decoder = new TextDecoder()
+    let buffer = ''
+    for (;;) {
+      const { value, done } = await reader.read()
+      buffer += decoder.decode(value || new Uint8Array(), { stream: !done })
+      const lines = buffer.split('\n')
+      buffer = lines.pop()
+      lines.forEach(handle)
+      if (done) { handle(buffer); break }
+    }
+  }
+  if (!result) throw new ServerError('팀 서버 응답이 중간에 끊겼어요. 다시 시도해 주세요.', 0)
+  return result
 }
 
 // Backend direction text = user condition + selected development direction (max 200 chars).
