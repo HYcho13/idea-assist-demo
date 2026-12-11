@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { ArrowLeft, ArrowRight, Check, ChevronRight, Cpu, Download, Folder, Home, Lightbulb, LoaderCircle, LockKeyhole, Plus, RefreshCw, Search, Sparkles, Trash2, X } from 'lucide-react'
 import { categories, roles, directions } from './demo/data.js'
-import { uid, normalize, drawWords, composeIdea, developIdea, elaborateIdea, suggestNames } from './demo/domain.js'
+import { uid, normalize, drawWords, drawCollisionWords, composeIdea, developIdea, elaborateIdea, suggestNames } from './demo/domain.js'
 import { readLibrary, writeLibrary, saveRecord, nextIdeaName } from './demo/storage.js'
 import { checkGPU, loadModel, stopModel, modelGenerate, MODEL_ID } from './demo/ai.js'
 import { cloudGenerate, CLOUD_MODEL } from './demo/cloud-ai.js'
@@ -33,7 +33,7 @@ function App() {
   const [library, setLibrary] = useState(initial.library)
   const [storageProblem, setStorageProblem] = useState(initial.error)
   const [screen, setScreen] = useState('home')
-  const [categoryId, setCategoryId] = useState(draft?.categoryId === 'custom' || categories.some(c => c.id === draft?.categoryId) ? draft.categoryId : '')
+  const [categoryId, setCategoryId] = useState(['custom', 'collision'].includes(draft?.categoryId) || categories.some(c => c.id === draft?.categoryId) ? draft.categoryId : '')
   const [topic, setTopic] = useState(typeof draft?.topic === 'string' ? draft.topic.slice(0,80) : '')
   const [topicInput, setTopicInput] = useState(typeof draft?.topic === 'string' ? draft.topic.slice(0,80) : '')
   const [words, setWords] = useState(Array.isArray(draft?.words) && draft.words.length === 3 && draft.words.every(w => typeof w === 'string') ? draft.words : [])
@@ -41,6 +41,8 @@ function App() {
   const [locked, setLocked] = useState([])
   const [wordIds, setWordIds] = useState(validIds(draft?.wordIds))
   const [serverCategoryId, setServerCategoryId] = useState(typeof draft?.serverCategoryId === 'string' ? draft.serverCategoryId : '')
+  const [collisionCategoryIds, setCollisionCategoryIds] = useState(validIds(draft?.collisionCategoryIds))
+  const [wordCategories, setWordCategories] = useState(validIds(draft?.wordCategories))
   const [idea, setIdea] = useState(null)
   const [busy, setBusy] = useState(false)
   // 팀 서버 스트리밍: 생성 중인 제목·본문 미리보기
@@ -75,7 +77,7 @@ function App() {
   const bodyRef = useRef(null), toastTimer = useRef(null), operation = useRef(0), busyRef = useRef(false), generationOrigin = useRef('home')
   const generationController = useRef(null), preparation = useRef(0)
   const topicTrigger = useRef(null)
-  const category = categoryId === 'custom' ? { name: topic } : categories.find(c => c.id === categoryId)
+  const category = categoryId === 'custom' ? { name: topic } : categoryId === 'collision' ? { name: '충돌 조합' } : categories.find(c => c.id === categoryId)
   function changeProvider(value) { setProvider(value); setApiKey(''); if (mode === 'cloud') setMode('local') }
   const stored = idea && library.ideas.find(i => i.id === idea.id && i.revision === idea.revision)
   const unsaved = Boolean(idea && (!stored || (idea.name && stored.name !== idea.name)))
@@ -126,7 +128,7 @@ function App() {
     try { writeLibrary(next); setLibrary(next); return true }
     catch (e) { setError(e.message); return false }
   }
-  function keepDraft(nextWords = words, nextCategory = categoryId, nextCondition = condition, nextTopic = topic, server = { wordIds, serverCategoryId }) {
+  function keepDraft(nextWords = words, nextCategory = categoryId, nextCondition = condition, nextTopic = topic, server = { wordIds, serverCategoryId, collisionCategoryIds, wordCategories }) {
     const next = { ...library, draft: { words: nextWords, categoryId: nextCategory, condition: nextCondition, topic: nextTopic, ...server } }
     if (!storageProblem) { try { writeLibrary(next); setLibrary(next) } catch (e) { setStorageProblem(e.message) } }
   }
@@ -140,10 +142,21 @@ function App() {
     if (busyRef.current) return
     busyRef.current = true; setBusy(true); setError('')
     try {
+	  if (id === 'collision') {
+		const targets = await server.resolveCollisionCategories()
+		const categoryIds = targets.map(target => target.id)
+		const drawn = await server.drawCollision({ categoryIds })
+		const nextWords = drawn.words.map(word => word.text), nextIds = drawn.words.map(word => word.id), nextCategories = drawn.words.map(word => word.categoryName)
+		setCategoryId(id); setTopic(''); setWords(nextWords); setWordIds(nextIds); setServerCategoryId(categoryIds[0]); setCollisionCategoryIds(categoryIds); setWordCategories(nextCategories); setCondition(''); setLocked([])
+		setIdea(null); setPrior(null); setNameOptions([]); setVariant(0); setTab('home')
+		keepDraft(nextWords, id, '', '', { wordIds: nextIds, serverCategoryId: categoryIds[0], collisionCategoryIds: categoryIds, wordCategories: nextCategories })
+		navigate('words')
+		return
+	  }
       const target = await server.resolveCategory(id, inputTopic)
       const drawn = await server.draw({ serverCategoryId: target.id })
       const nextWords = drawn.words.map(w => w.text), nextIds = drawn.words.map(w => w.id)
-      setCategoryId(id); setTopic(inputTopic); setWords(nextWords); setWordIds(nextIds); setServerCategoryId(target.id); setCondition(''); setLocked([])
+      setCategoryId(id); setTopic(inputTopic); setWords(nextWords); setWordIds(nextIds); setServerCategoryId(target.id); setCollisionCategoryIds([]); setWordCategories([]); setCondition(''); setLocked([])
       setIdea(null); setPrior(null); setNameOptions([]); setVariant(0); setTab('home')
       keepDraft(nextWords, id, '', inputTopic, { wordIds: nextIds, serverCategoryId: target.id })
       navigate('words')
@@ -153,10 +166,10 @@ function App() {
   function start(id, inputTopic = '') {
     generationOrigin.current = 'home'
     if (mode === 'server') return serverStart(id, inputTopic)
-    const combo = drawWords(id)
-    setCategoryId(id); setTopic(inputTopic); setWords(combo.words); setCondition(''); setLocked([])
+	const combo = id === 'collision' ? drawCollisionWords() : drawWords(id)
+	setCategoryId(id); setTopic(inputTopic); setWords(combo.words); setCollisionCategoryIds([]); setWordCategories(combo.categories || []); setCondition(''); setLocked([])
     setIdea(null); setPrior(null); setNameOptions([]); setVariant(0); setTab('home')
-    keepDraft(combo.words, id, '', inputTopic)
+	keepDraft(combo.words, id, '', inputTopic, { wordIds: [], serverCategoryId: '', collisionCategoryIds: [], wordCategories: combo.categories || [] })
     navigate('words')
   }
   function quickStart(event) {
@@ -177,6 +190,18 @@ function App() {
       if (busyRef.current) return
       busyRef.current = true; setBusy(true); setError('')
       try {
+		if (categoryId === 'collision') {
+		  const drawn = await server.drawCollision({
+			categoryIds: collisionCategoryIds,
+			lockedWords: locked.map(index => ({ categoryId: collisionCategoryIds[index], wordId: wordIds[index] })),
+			previousWordIds: wordIds,
+		  })
+		  const nextWords = drawn.words.map(word => word.text), nextIds = drawn.words.map(word => word.id), nextCategories = drawn.words.map(word => word.categoryName)
+		  setWords(nextWords); setWordIds(nextIds); setWordCategories(nextCategories); setIdea(null); setPrior(null); setVariant(0)
+		  keepDraft(nextWords, categoryId, condition, topic, { wordIds: nextIds, serverCategoryId, collisionCategoryIds, wordCategories: nextCategories })
+		  notify('고정한 분야의 단어는 유지하고 나머지만 바꿨어요.')
+		  return
+		}
         const drawn = await server.draw({ serverCategoryId, lockedWordIds: locked.map(i => wordIds[i]).filter(Boolean), previousWordIds: wordIds })
         // The server keeps locked words but may return them in another order: put them back in their slots.
         const lockedIds = locked.map(i => wordIds[i]), free = drawn.words.filter(w => !lockedIds.includes(w.id))
@@ -189,8 +214,8 @@ function App() {
       finally { busyRef.current = false; setBusy(false) }
       return
     }
-    const combo = drawWords(categoryId, { current: words, locked })
-    setWords(combo.words); setIdea(null); setPrior(null); setVariant(0)
+	const combo = categoryId === 'collision' ? drawCollisionWords({ current: words, locked }) : drawWords(categoryId, { current: words, locked })
+	setWords(combo.words); setWordCategories(combo.categories || []); setIdea(null); setPrior(null); setVariant(0)
     keepDraft(combo.words, categoryId, condition)
     notify('고정한 위치는 유지하고 나머지만 바꿨어요.')
   }
@@ -216,16 +241,19 @@ function App() {
     try {
       let value
       if (requestMode === 'server') {
-        const context = { categoryId: args.categoryId, category: args.categoryId === 'custom' ? args.topic : categories.find(c => c.id === args.categoryId)?.name, topic: args.topic, condition: requestCondition }
+		const collision = args.categoryId === 'collision'
+		const context = { categoryId: args.categoryId, category: collision ? wordCategories.join(' × ') : args.categoryId === 'custom' ? args.topic : categories.find(c => c.id === args.categoryId)?.name, topic: args.topic, condition: requestCondition }
         // 생성 중인 글을 받는 대로 로딩 화면에 보여 준다(취소·새 요청 뒤의 늦은 조각은 무시).
         const onPartial = next => { if (token === operation.current) setPartial(next) }
         if (type === 'elaborate') value = (await server.guide({ serverIdeaId: current.serverIdeaId, signal: controller.signal })).guide
-        else if (type === 'develop') value = toAppIdea((await server.createIdea({ serverCategoryId: current.serverCategoryId, wordIds: current.wordIds, direction: serverDirection(requestCondition, args.direction), signal: controller.signal, onPartial })).idea, { ...context, directionId: args.direction, current })
+		else if (type === 'develop' && collision) value = toAppIdea((await server.createCollisionIdea({ categoryIds: current.collisionCategoryIds, wordIds: current.wordIds, direction: serverDirection(requestCondition, args.direction), signal: controller.signal, onPartial })).idea, { ...context, directionId: args.direction, current })
+		else if (type === 'develop') value = toAppIdea((await server.createIdea({ serverCategoryId: current.serverCategoryId, wordIds: current.wordIds, direction: serverDirection(requestCondition, args.direction), signal: controller.signal, onPartial })).idea, { ...context, directionId: args.direction, current })
         else if (current && overrides.variant !== undefined) value = toAppIdea((await server.recombine({ serverIdeaId: current.serverIdeaId, signal: controller.signal, onPartial })).idea, context)
-        else value = toAppIdea((await server.createIdea({ serverCategoryId, wordIds: overrides.words ? current.wordIds : wordIds, direction: requestCondition, signal: controller.signal, onPartial })).idea, context)
+		else if (collision) value = toAppIdea((await server.createCollisionIdea({ categoryIds: collisionCategoryIds, wordIds: overrides.words ? current.wordIds : wordIds, direction: requestCondition, signal: controller.signal, onPartial })).idea, context)
+		else value = toAppIdea((await server.createIdea({ serverCategoryId, wordIds: overrides.words ? current.wordIds : wordIds, direction: requestCondition, signal: controller.signal, onPartial })).idea, context)
       } else if (requestMode === 'ai' || requestMode === 'cloud') {
         if (requestMode === 'cloud' && !readConsent(provider)) throw new Error('개인 API 키 설정에서 전송·API 비용 동의를 확인하고 설정을 저장해 주세요.')
-        const request = { ...args, category: args.categoryId === 'custom' ? args.topic : categories.find(c => c.id === args.categoryId).name, current: type === 'generate' ? undefined : current, previous: type === 'generate' ? current : undefined, type, directionId: args.direction, direction: directions.find(d => d.id === args.direction)?.label }
+		const request = { ...args, category: args.categoryId === 'collision' ? `충돌 조합 · ${wordCategories.join(' × ')}` : args.categoryId === 'custom' ? args.topic : categories.find(c => c.id === args.categoryId).name, current: type === 'generate' ? undefined : current, previous: type === 'generate' ? current : undefined, type, directionId: args.direction, direction: directions.find(d => d.id === args.direction)?.label }
         value = requestMode === 'cloud' ? await (provider === 'gemini' ? geminiGenerate : cloudGenerate)(request, { apiKey, signal: controller.signal }) : await modelGenerate(request, { signal: controller.signal })
       } else {
         // Rule mode is synchronous; don't fake model latency for presentation.
@@ -306,7 +334,7 @@ function App() {
     const folder = { id: uid(), name: value }
     if (persist({ ...library, folders: [...library.folders, folder] })) { setFolderId(folder.id); setFolderName(''); setError('') }
   }
-  function openRecord(record) { setIdea(record); setCategoryId(record.categoryId); setWordIds(validIds(record.wordIds)); setServerCategoryId(record.serverCategoryId || ''); setTopic(record.topic || ''); setTopicInput(record.topic || ''); setWords(record.used_words); setCondition(record.condition || ''); setLocked([]); setPrior(null); setTab('archive'); navigate('result') }
+  function openRecord(record) { setIdea(record); setCategoryId(record.categoryId); setWordIds(validIds(record.wordIds)); setServerCategoryId(record.serverCategoryId || ''); setCollisionCategoryIds(validIds(record.collisionCategoryIds)); setWordCategories(validIds(record.wordCategories)); setTopic(record.topic || ''); setTopicInput(record.topic || ''); setWords(record.used_words); setCondition(record.condition || ''); setLocked([]); setPrior(null); setTab('archive'); navigate('result') }
   function exportLibrary() {
     try {
     const snapshot = idea && !library.ideas.some(x => x.id === idea.id) ? saveRecord(library, idea, { name: idea.name || nextIdeaName(library.ideas), folderId: library.folders[0].id }) : library
@@ -350,7 +378,7 @@ function App() {
           <button className="primary" disabled={!categories.some(c => c.id === categoryId)} onClick={() => guarded(() => start(categoryId))}>선택하고 시작하기<ArrowRight size={18} /></button>
           <p className="hint"><Plus size={13} /> 아래 + 를 눌러 주제를 고르고 단어를 조합해요.</p>{words.length === 3 && <button className="text-button resume" onClick={() => navigate('words')}>이전에 고른 단어 이어보기 <ArrowRight size={14} /></button>}
         </section>}
-        {screen === 'words' && <section><div className="eyebrow">{category?.name}</div><h2 className="headline-41">뜻밖의 세 단어를<br />조합해 보세요.</h2><p className="muted">마음에 드는 단어는 최대 2개까지 고정해요.</p><div className="word-grid">{words.map((w, i) => <button key={`${i}-${w}`} className={`word ${locked.includes(i) ? 'locked' : ''}`} aria-pressed={locked.includes(i)} aria-label={`${mode === 'server' ? `단어 ${i + 1}` : roles[i]} ${w} ${locked.includes(i) ? '고정 해제' : '고정'}`} onClick={() => toggleLock(i)}><small>{mode === 'server' ? `단어 ${i + 1}` : roles[i]}</small><b>{w}</b><span>{locked.includes(i) ? <><LockKeyhole size={12} /> 고정됨</> : '터치해서 고정'}</span></button>)}</div><ConditionField value={condition} onChange={value => { setCondition(value); setError(''); if (!conditionError(value)) keepDraft(words, categoryId, value) }} /><button className="secondary" disabled={busy} onClick={reroll}><RefreshCw size={17} />다시 뽑기</button><button className="text-button" onClick={() => { setSelectedCustom([]); navigate('custom') }}><Plus size={15} />내 단어 추가하기</button><div className="section-space" /><button className="primary" onClick={() => runGeneration('generate')} disabled={Boolean(conditionError(condition)) || (mode === 'server' && wordIds.length !== 3)}><Sparkles size={18} />이 조합으로 창조하기</button><ModeCaption mode={mode} /></section>}
+        {screen === 'words' && <section><div className="eyebrow">{category?.name}</div><h2 className="headline-41">뜻밖의 세 단어를<br />조합해 보세요.</h2><p className="muted">{categoryId === 'collision' ? '서로 다른 세 분야에서 한 단어씩 뽑았어요. 최대 2개까지 고정해요.' : '마음에 드는 단어는 최대 2개까지 고정해요.'}</p><div className="word-grid">{words.map((w, i) => <button key={`${i}-${w}`} className={`word ${locked.includes(i) ? 'locked' : ''}`} aria-pressed={locked.includes(i)} aria-label={`${categoryId === 'collision' ? wordCategories[i] : mode === 'server' ? `단어 ${i + 1}` : roles[i]} ${w} ${locked.includes(i) ? '고정 해제' : '고정'}`} onClick={() => toggleLock(i)}><small>{categoryId === 'collision' ? wordCategories[i] : mode === 'server' ? `단어 ${i + 1}` : roles[i]}</small><b>{w}</b><span>{locked.includes(i) ? <><LockKeyhole size={12} /> 고정됨</> : '터치해서 고정'}</span></button>)}</div><ConditionField value={condition} onChange={value => { setCondition(value); setError(''); if (!conditionError(value)) keepDraft(words, categoryId, value) }} /><button className="secondary" disabled={busy} onClick={reroll}><RefreshCw size={17} />다시 뽑기</button>{categoryId !== 'collision' && <button className="text-button" onClick={() => { setSelectedCustom([]); navigate('custom') }}><Plus size={15} />내 단어 추가하기</button>}<div className="section-space" /><button className="primary" onClick={() => runGeneration('generate')} disabled={Boolean(conditionError(condition)) || (mode === 'server' && wordIds.length !== 3)}><Sparkles size={18} />이 조합으로 창조하기</button><ModeCaption mode={mode} /></section>}
         {screen === 'custom' && <section><Back onClick={() => navigate('words')}>단어 조합</Back><h2>내 단어를<br />더해 보세요.</h2><p className="muted">1~2개를 고르면 나머지는 무작위로 채워요.</p><form className="input-row" onSubmit={e => { e.preventDefault(); addCustom() }}><input aria-label="추가할 단어" placeholder="예: 커피" maxLength={12} value={customInput} onChange={e => setCustomInput(e.target.value)} /><button className="small-action" type="submit"><Plus size={17} />추가</button></form><div className="section-label">내 단어 {library.customWords.length}/10 <span>{selectedCustom.length}/2 선택</span></div><div className="custom-list">{library.customWords.length ? library.customWords.map(w => <div className="custom-row" key={w}><button aria-pressed={selectedCustom.includes(w)} onClick={() => { if (selectedCustom.includes(w)) setSelectedCustom(selectedCustom.filter(x => x !== w)); else if (selectedCustom.length < 2) setSelectedCustom([...selectedCustom, w]); else notify('최대 2개까지 선택할 수 있어요.') }}><span className={`check-box ${selectedCustom.includes(w) ? 'checked' : ''}`}>{selectedCustom.includes(w) && <Check size={13} />}</span>{w}</button><button className="icon-button" aria-label={`${w} 내 단어 삭제`} onClick={() => { if (persist({ ...library, customWords: library.customWords.filter(x => x !== w) })) setSelectedCustom(selectedCustom.filter(x => x !== w)) }}><X size={16} /></button></div>) : <Empty title="아직 추가한 단어가 없어요" text="분야와 관련된 단어를 하나 적어보세요." />}</div><div className="section-space" /><button className="primary" disabled={!selectedCustom.length} onClick={applyCustom}>선택한 단어 적용하기<Check size={17} /></button></section>}
         {screen === 'loading' && <section className="loading-page"><span className="eyebrow">{mode === 'server' ? 'TEAM SERVER' : mode === 'cloud' ? 'CLOUD AI' : mode === 'ai' ? 'ONDEVICE AI' : 'RULES DEMO'}</span><h2>{retryTask?.type === 'develop' ? '아이디어를 다듬는 중' : retryTask?.type === 'elaborate' ? '한 걸음 더 구체화하는 중' : '새로운 연결을 찾는 중'}</h2><WordTags words={words} />{partial ? <StreamPreview partial={partial} /> : <GenerationProgress mode={mode} />}<button className="text-button" onClick={cancelGeneration}>취소하고 돌아가기</button></section>}
         {screen === 'result' && idea && <section><SourceLabel idea={idea} /><h2 className="idea-title">{idea.name || idea.title}</h2><p className="lead">{idea.one_liner}</p><WordTags words={idea.used_words} /><ConditionSummary value={idea.condition} /><article className="content-card"><span className="section-label">아이디어 설명</span><p className="description">{idea.description}</p>{idea.steps.length > 0 && <><span className="section-label">작게 시작하는 방법</span><ol className="steps">{idea.steps.map((s, i) => <li key={i}><span>{i + 1}</span><p>{s}</p></li>)}</ol></>}</article>{idea.what_changed && <div className="change-note"><Sparkles size={15} />{idea.what_changed}</div>}{prior && <button className="text-button" onClick={() => { setIdea(prior); setPrior(null); notify('발전 전 결과로 돌아왔어요.') }}><RefreshCw size={14} />이전 버전으로 되돌리기</button>}<article className="name-maker"><span className="section-label">이름 만들기 <span>{mode === 'server' ? '팀 서버 AI' : '간편 규칙 방식'}</span></span><p>신조어·메뉴명·상품명 후보를 분위기에 맞춰 만들어요.</p><div className="tone-options">{[['base', '담백하게'], ['cute', '귀엽게'], ['hip', '힙하게'], ['premium', '고급스럽게']].map(([id, label]) => <button key={id} className={`chip ${nameTone === id ? 'active' : ''}`} aria-pressed={nameTone === id} disabled={nameBusy} onClick={() => { setNameTone(id); setGeneratedNames([]); setNameVariation(0) }}>{label}</button>)}</div>{generatedNames.length > 0 && <div className="generated-name-list">{generatedNames.map(candidate => <button key={candidate} className={idea.name === candidate ? 'selected' : ''} aria-pressed={idea.name === candidate} onClick={() => chooseName(candidate)}><span>{candidate}</span>{idea.name === candidate && <Check size={16} />}</button>)}</div>}<button className={generatedNames.length ? 'text-button name-regenerate' : 'secondary'} disabled={nameBusy || (mode === 'server' && !idea.serverIdeaId)} onClick={() => createNames(generatedNames.length > 0)}>{nameBusy ? <LoaderCircle className="spin" size={16} /> : generatedNames.length ? <RefreshCw size={15} /> : <Sparkles size={16} />}{nameBusy ? '이름을 만드는 중' : generatedNames.length ? '다른 이름 다시 만들기' : '이름 후보 만들기'}</button></article><div className="section-label develop-title">어떤 방향으로 다듬을까요?</div><div className="direction-grid">{directions.map(d => <button className={selectedDirection === d.id ? 'chosen' : ''} aria-pressed={selectedDirection === d.id} key={d.id} onClick={() => setSelectedDirection(d.id)}><b>{d.label}</b><small>{d.caption}</small></button>)}</div>{selectedDirection && <button className="primary develop-confirm" onClick={() => runGeneration('develop', { direction: selectedDirection })}><Sparkles size={18} />이 방식으로 다듬기</button>}<div className="actions"><button className="primary" onClick={openSave}><Folder size={17} />{stored ? '이름·폴더 수정하기' : '이 아이디어 저장하기'}</button>{idea.serverIdeaId ? <button className="secondary" onClick={() => idea.guide ? navigate('elaborate') : runGeneration('elaborate')}><Lightbulb size={17} />{`${idea.guideLabel || '실행 계획'} 보기`}</button> : <button className="secondary" onClick={() => idea.elaboration ? navigate('elaborate') : runGeneration('elaborate')}><Lightbulb size={17} />{idea.elaboration ? '구체화 내용 보기' : '한 걸음 더 구체화하기'}</button>}<button className="text-button" onClick={() => { const next = variant + 1; setVariant(next); guarded(() => runGeneration('generate', { variant: next })) }}><RefreshCw size={15} />같은 단어로 다시 만들기</button></div></section>}

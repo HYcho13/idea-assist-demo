@@ -35,6 +35,24 @@ export function drawWords(categoryId, { current = [], locked = [], custom = [], 
   return { words: result, condition: pick(conditions, random) }
 }
 
+export function drawCollisionWords({ current = [], locked = [], random = Math.random } = {}) {
+  if (locked.length > 2) throw new Error('고정 단어는 최대 2개예요.')
+  if (locked.some(i => !Number.isInteger(i) || i < 0 || i > 2 || !current[i])) throw new Error('고정 단어를 다시 확인해 주세요.')
+  const result = Array(3).fill(null)
+  locked.forEach(i => { result[i] = current[i] })
+  const used = new Set(result.filter(Boolean))
+  categories.forEach((category, index) => {
+    if (result[index]) return
+    const pool = wordPools[category.id].flat()
+    const fresh = pool.filter(word => !used.has(word) && !current.includes(word))
+    const available = fresh.length ? fresh : pool.filter(word => !used.has(word))
+    if (!available.length) throw new Error('단어가 부족해요. 다른 조합을 골라 주세요.')
+    result[index] = pick(available, random)
+    used.add(result[index])
+  })
+  return { words: result, categories: categories.map(category => category.name), condition: pick(conditions, random) }
+}
+
 export function validateIdea(value, words) {
   if (!value || ['title', 'one_liner', 'description'].some(key => typeof value[key] !== 'string' || !value[key].trim() || value[key].length > 2000)) throw new Error('결과 내용을 충분히 만들지 못했어요. 다시 시도해 주세요.')
   if (!Array.isArray(value.steps) || value.steps.length !== 3 || value.steps.some(v => typeof v !== 'string' || !v.trim() || v.length > 1000)) throw new Error('실행 단계 3개를 만들지 못했어요. 다시 시도해 주세요.')
@@ -50,9 +68,15 @@ export function composeIdea({ categoryId, words, condition, variant = 0, topic =
   condition = validateCondition(condition)
   if (words.length !== 3 || new Set(words).size !== 3) throw new Error('서로 다른 단어 3개가 필요해요.')
   const [a, b, c] = words
-  const category = categoryId === 'custom' && topic.trim() ? { name: topic } : categories.find(x => x.id === categoryId)
+  const category = categoryId === 'collision' ? { name: '충돌 조합' } : categoryId === 'custom' && topic.trim() ? { name: topic } : categories.find(x => x.id === categoryId)
   if (!category) throw new Error('카테고리를 선택해 주세요.')
   const templates = {
+	collision: [0, 1, 2].map(i => ({
+	  title: [`${a}와 ${b}의 충돌`, `${c}를 위한 ${a} 실험`, `${a} × ${b} 연결소`][i],
+	  one_liner: `서로 다른 분야의 ${a}, ${b}, ${c}를 한 가지 경험으로 연결하는 아이디어`,
+	  description: `${a}에서 출발한 소재에 ${b}의 사용 방식을 결합하고, ${c}가 다루는 문제나 분위기를 목표로 삼습니다. 세 분야의 연결이 실제로 이해되는지는 작은 견본과 사용자 반응으로 확인합니다.`,
+	  steps: [`${a}, ${b}, ${c}가 각각 맡을 역할을 한 문장씩 적기`, `세 단어가 모두 보이는 가장 작은 견본 만들기`, `서로 다른 분야의 조합이 이해되는지 3명에게 질문하기`],
+	})),
     custom: [0, 1, 2].map(i => ({ title: `${a} ${['연결', '실험', '발견'][i]}`, one_liner: `${topic} 주제에 ${a}, ${b}, ${c}를 연결하는 시연용 제안입니다.`, description: `${topic} 분야에서 ${a}를 소재로 작은 사용자 경험을 만듭니다. ${b}를 전달 방식으로, ${c}를 분위기로 연결합니다. 주제 적합성은 AI가 판단한 것이 아니며 직접 확인해야 합니다.`, steps: [`${topic}에서 ${a}와 연결할 필요를 사용자에게 질문하기`, `${b} 방식의 간단한 견본을 종이로 만들기`, `${c} 분위기의 안내를 적용하고 주제와 맞는지 의견 듣기`] })),
     food: [
       { title: `${a} 한입 여행`, one_liner: `${a} 메뉴를 ${b} 방식으로 즐기는 ${c} 콘셉트의 작은 음식 서비스`, description: `주재료는 ${a}, 제공 방식의 모티프는 ${b}, 공간과 포장의 분위기는 ${c}입니다. 메뉴 하나로 시작하고, 고객이 맛과 제공 경험을 함께 평가하게 합니다.`, steps: [`${a} 중심의 시식 메뉴 한 가지 만들기`, `${b} 모티프로 제공 동선과 포장 견본 만들기`, `${c} 콘셉트로 시식 카드 제작 후 3명에게 의견 듣기`] },

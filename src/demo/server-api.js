@@ -87,6 +87,15 @@ export function createServerClient({ fetchImpl = (...args) => globalThis.fetch(.
     return found
   }
 
+  async function resolveCollisionCategories(signal) {
+    const list = await categories(signal)
+    return ['food', 'program', 'contest'].map(id => {
+      const found = list.find(category => category.kind === 'default' && category.guideType === guideTypes[id])
+      if (!found) throw new ServerError('팀 서버에서 충돌 조합 분야를 찾지 못했어요.', 404)
+      return found
+    })
+  }
+
   // 스트리밍 생성: 서버가 아직 스트리밍 API를 모르면(404·405) 일반 생성으로 한 번 다시 요청한다.
   async function generate(path, body, { signal, onPartial } = {}) {
     if (!onPartial) return call(path, { method: 'POST', signal, body })
@@ -101,11 +110,14 @@ export function createServerClient({ fetchImpl = (...args) => globalThis.fetch(.
     get account() { return auth?.id || '' },
     health: signal => raw('common/health', { signal }),
     resolveCategory,
+	resolveCollisionCategories,
     // 내 단어: 서버에 등록해 아이디를 받아야 고정·생성에 쓸 수 있다 (같은 글자는 같은 아이디).
     addMyWord: ({ text, signal }) => call('app/words/mine', { method: 'POST', signal, body: { text } }).then(r => r.word),
     draw: ({ serverCategoryId, lockedWordIds = [], previousWordIds = [], signal }) => call('app/words/draw', { method: 'POST', signal, body: { categoryId: serverCategoryId, lockedWordIds, previousWordIds } }),
+	drawCollision: ({ categoryIds, lockedWords = [], previousWordIds = [], signal }) => call('app/words/collision-draw', { method: 'POST', signal, body: { categoryIds, lockedWords, previousWordIds } }),
     // onPartial({ title, content })를 주면 생성 중인 글을 받는 대로 알려 준다.
     createIdea: ({ serverCategoryId, wordIds, direction, signal, onPartial }) => generate('app/ideas', { categoryId: serverCategoryId, wordIds, ...(direction ? { direction } : {}) }, { signal, onPartial }),
+	createCollisionIdea: ({ categoryIds, wordIds, direction, signal, onPartial }) => generate('app/ideas/collision', { categoryIds, wordIds, ...(direction ? { direction } : {}) }, { signal, onPartial }),
     recombine: ({ serverIdeaId, signal, onPartial }) => generate(`app/ideas/${serverIdeaId}/recombine`, {}, { signal, onPartial }),
     names: ({ serverIdeaId, tone, variation = 0, signal }) => call(`app/ideas/${serverIdeaId}/names`, { method: 'POST', signal, body: { tone, variation } }),
     guide: ({ serverIdeaId, signal }) => call(`app/ideas/${serverIdeaId}/guide`, { method: 'POST', signal, body: {} }),
@@ -170,6 +182,7 @@ export function toAppIdea(dto, { categoryId, category, topic, condition, directi
     used_words: dto.words.map(w => w.text),
     wordIds: dto.words.map(w => w.id),
     categoryId, category, ...(topic ? { topic } : {}),
+	...(dto.mode === 'collision' ? { collisionCategoryIds: dto.categoryIds, category: dto.categoryLabel || category, wordCategories: dto.categoryLabel?.split(' × ') || [] } : {}),
     condition: condition || '',
     source: dto.source === 'gemini' ? 'server-gemini' : 'server-mock',
     model: 'idea-support-server',

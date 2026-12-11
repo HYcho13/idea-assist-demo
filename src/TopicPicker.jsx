@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { ArrowLeft, ArrowRight, ChevronRight, PencilLine } from 'lucide-react'
+import { ArrowLeft, ArrowRight, ChevronRight, PencilLine, Shuffle } from 'lucide-react'
 import { categories } from './demo/data.js'
 import { validateTopic } from './demo/topic.js'
 
@@ -26,6 +26,7 @@ export default function TopicPicker({ onSelect, onCancel }) {
         {categories.map(category => <button type="button" className="topic-choice" key={category.id} onClick={() => onSelect(category.id, '')}>
           <span className="topic-choice-icon" aria-hidden="true">{category.icon}</span><span><b>{category.name}</b><small>{category.description}</small></span><ChevronRight size={18} aria-hidden="true" />
         </button>)}
+		<button type="button" className="topic-choice collision-choice" onClick={() => onSelect('collision', '')}><span className="topic-choice-icon"><Shuffle size={22} /></span><span><b>충돌 조합</b><small>서로 다른 세 분야에서 단어를 하나씩 조합</small></span><ChevronRight size={18} aria-hidden="true" /></button>
         <button type="button" className="topic-choice" onClick={() => setPage('input')}><span className="topic-choice-icon"><PencilLine size={22} /></span><span><b>직접 입력</b><small>원하는 주제·분야를 자유롭게 작성</small></span><ChevronRight size={18} aria-hidden="true" /></button>
       </div>
       <button type="button" className="secondary" onClick={onCancel}>취소</button>
