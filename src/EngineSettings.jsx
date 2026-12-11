@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { ArrowLeft, ArrowRight, Check, Cloud, Cpu, Server, Sparkles } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Check, Cloud, Cpu, Server } from 'lucide-react'
 import { MODEL_ID } from './demo/ai.js'
 import { CLOUD_MODEL } from './demo/cloud-ai.js'
 import { GEMINI_MODEL, geminiVerifyKey } from './demo/gemini-ai.js'
@@ -79,15 +79,10 @@ export default function EngineSettings({ mode, setMode, apiKey, setApiKey, provi
       <p className="hint">저장은 키 인증이나 유료 요청을 실행하지 않아요. 실제 호출은 아이디어를 생성할 때 진행해요.</p>
     </form>
   </section>
-  return <section className="engine-overview" ref={pageRoot}>
-    <span className="eyebrow">CHOOSE YOUR ENGINE</span><h2 id="modal-title" tabIndex={-1}>생각을 만드는 방식</h2>
-    <p className="muted">팀 서버 AI, 규칙 시연, 이 기기의 AI, 클라우드 AI 중 직접 선택하세요.</p>
-    {saved && <p className="settings-saved" role="status"><Check size={16} />클라우드 설정을 저장했어요. 키 인증은 생성 시 확인해요.</p>}
-    <button className={`engine-choice ${mode === 'server' ? 'selected' : ''}`} disabled={loading} aria-pressed={mode === 'server'} onClick={() => setMode('server')}><Server size={22} /><span><b>팀 서버 AI</b><small>팀 백엔드가 단어 추출·생성 · 키 입력 없음</small></span>{mode === 'server' && <Check size={19} />}</button>
-    <button className={`engine-choice ${mode === 'local' ? 'selected' : ''}`} disabled={loading} aria-pressed={mode === 'local'} onClick={() => setMode('local')}><Sparkles size={22} /><span><b>간편 시연</b><small>규칙 조합 · 즉시 사용 · AI 추론 없음</small></span>{mode === 'local' && <Check size={19} />}</button>
-    <button className={`engine-choice ${mode === 'ai' ? 'selected' : ''}`} disabled={loading} aria-pressed={mode === 'ai'} onClick={() => setMode('ai')}><Cpu size={22} /><span><b>온디바이스 AI</b><small>이 기기의 모델로 직접 생성</small></span>{mode === 'ai' && <Check size={19} />}</button>
-    <button className={`engine-choice ${mode === 'cloud' ? 'selected' : ''}`} disabled={loading} onClick={openCredentials}><Cloud size={22} /><span><b>클라우드 AI</b><small>OpenAI · Google Gemini / 개인 API 키 설정</small></span><ArrowRight size={19} /></button>
-    <div className="engine-detail"><h3>온디바이스 모델 준비</h3>
+  if (page === 'ondevice') return <section className="ondevice-page" ref={pageRoot}>
+    <button className="back" disabled={loading} onClick={backToEngines}><ArrowLeft size={16} />생성 방식</button>
+    <h2 id="modal-title" tabIndex={-1}>온디바이스 모델 준비</h2>
+    <div className="engine-detail">
       <p>Qwen2.5 1.5B Instruct 모델을 내려받아 이 기기에서 생성·발전·구체화를 수행해요. 한국어 품질과 속도에는 한계가 있어요.</p>
       <p className="muted">WebGPU와 약 1.9GB GPU 메모리가 필요해요. 저사양 기기에서는 준비가 실패할 수 있어요. 생성은 90초 제한이에요.</p>
       <div className="gpu-status">{gpu === null ? 'GPU 확인 중' : gpu ? '✓ WebGPU 사용 가능 · 메모리 여유는 별도 확인 필요' : '이 브라우저에서 WebGPU 사용 불가'}</div>
@@ -96,6 +91,15 @@ export default function EngineSettings({ mode, setMode, apiKey, setApiKey, provi
       {!loading && <button className="primary" disabled={gpu !== true} onClick={modelState === 'ready' ? () => { setMode('ai'); close() } : initAI}>{modelState === 'ready' ? '준비된 온디바이스 AI 사용' : '온디바이스 모델 준비하기'}</button>}
       <small className="model-id">{MODEL_ID}</small>
     </div>
-    <button className="text-button" disabled={loading} onClick={close}>설정 마치기</button>
+    <button className="primary" disabled={loading} onClick={close}>설정 마치기</button>
+  </section>
+  return <section className="engine-overview" ref={pageRoot}>
+    <span className="eyebrow">CHOOSE YOUR ENGINE</span><h2 id="modal-title" tabIndex={-1}>생각을 만드는 방식</h2>
+    <p className="muted">팀 서버 AI, 온디바이스 AI, 클라우드 AI 중 직접 선택하세요.</p>
+    {saved && <p className="settings-saved" role="status"><Check size={16} />클라우드 설정을 저장했어요. 키 인증은 생성 시 확인해요.</p>}
+    <button className={`engine-choice ${mode === 'server' ? 'selected' : ''}`} disabled={loading} aria-pressed={mode === 'server'} onClick={() => setMode('server')}><Server size={22} /><span><b>팀 서버 AI</b><small>팀 백엔드가 단어 추출·생성 · 키 입력 없음</small></span>{mode === 'server' && <Check size={19} />}</button>
+    <button className={`engine-choice ${mode === 'ai' ? 'selected' : ''}`} disabled={loading} aria-pressed={mode === 'ai'} onClick={() => { setMode('ai'); setPage('ondevice') }}><Cpu size={22} /><span><b>온디바이스 AI</b><small>이 기기의 모델로 직접 생성</small></span><ArrowRight size={19} /></button>
+    <button className={`engine-choice ${mode === 'cloud' ? 'selected' : ''}`} disabled={loading} onClick={openCredentials}><Cloud size={22} /><span><b>클라우드 AI</b><small>OpenAI · Google Gemini / 개인 API 키 설정</small></span><ArrowRight size={19} /></button>
+    <button className="primary" disabled={loading} onClick={close}>설정 마치기</button>
   </section>
 }
