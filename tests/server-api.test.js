@@ -58,6 +58,24 @@ test('my word is registered on the server and returned with its id', async () =>
   assert.deepEqual(calls, [{ path: '/team3/app/words/mine', body: { text: '우주 캠핑' } }])
 })
 
+test('collision draw and generation use their dedicated server contracts', async () => {
+  const storage = memoryStorage(); storage.setItem(AUTH_KEY, JSON.stringify({ accessToken: 'A', refreshToken: 'R' }))
+  const calls = []
+  const fetchImpl = async (url, init) => {
+    calls.push({ path: new URL(url).pathname, body: JSON.parse(init.body) })
+    if (url.endsWith('/collision-draw')) return json(200, { words: [] })
+    return json(201, { idea: { ...dto, mode: 'collision', categoryIds: ['c1', 'c2', 'c3'], categoryLabel: '음식 개발 × 프로그램 개발 × 공모전 주제' }, cached: false })
+  }
+  const client = createServerClient({ storage, base: 'https://x.test/team3/', fetchImpl })
+  await client.drawCollision({ categoryIds: ['c1', 'c2', 'c3'], lockedWords: [{ categoryId: 'c1', wordId: 'w1' }], previousWordIds: ['w1', 'w2', 'w3'] })
+  const result = await client.createCollisionIdea({ categoryIds: ['c1', 'c2', 'c3'], wordIds: ['w1', 'w2', 'w3'], direction: '작게' })
+  assert.deepEqual(calls, [
+    { path: '/team3/app/words/collision-draw', body: { categoryIds: ['c1', 'c2', 'c3'], lockedWords: [{ categoryId: 'c1', wordId: 'w1' }], previousWordIds: ['w1', 'w2', 'w3'] } },
+    { path: '/team3/app/ideas/collision', body: { categoryIds: ['c1', 'c2', 'c3'], wordIds: ['w1', 'w2', 'w3'], direction: '작게' } },
+  ])
+  assert.equal(result.idea.mode, 'collision')
+})
+
 test('develop direction combines the user condition with the chosen direction (max 200 chars)', () => {
   assert.equal(serverDirection('혼자서도 쉽게', 'realistic'), '혼자서도 쉽게 · 더 현실적으로')
   assert.equal(serverDirection('', 'fun'), '더 재미있게')

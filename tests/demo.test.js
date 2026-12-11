@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { drawWords, composeIdea, developIdea, elaborateIdea, validateIdea } from '../src/demo/domain.js'
+import { drawWords, drawCollisionWords, composeIdea, developIdea, elaborateIdea, validateIdea } from '../src/demo/domain.js'
 import { freshLibrary, readLibrary, writeLibrary, saveRecord, validateLibrary } from '../src/demo/storage.js'
 
 test('리롤은 고정된 단어와 슬롯을 유지하며 중복 없이 교체한다', () => {
@@ -12,6 +12,15 @@ test('리롤은 고정된 단어와 슬롯을 유지하며 중복 없이 교체�
       assert.equal(new Set(next).size, 3)
     }
   }
+})
+test('충돌 조합은 서로 다른 세 카테고리에서 하나씩 뽑고 고정 슬롯을 유지한다', () => {
+  const first = drawCollisionWords({ random: () => 0 })
+  assert.deepEqual(first.categories, ['음식 개발', '프로그램 개발', '공모전 주제'])
+  assert.equal(first.words.length, 3); assert.equal(new Set(first.words).size, 3)
+  const next = drawCollisionWords({ current: first.words, locked: [1, 2], random: () => 0 })
+  assert.equal(next.words[1], first.words[1]); assert.equal(next.words[2], first.words[2]); assert.notEqual(next.words[0], first.words[0])
+  const idea = composeIdea({ categoryId: 'collision', words: next.words, condition: '' })
+  assert.equal(idea.category, '충돌 조합'); assert.deepEqual(idea.used_words, next.words)
 })
 test('내 단어를 1~2개 적용하고 과도한 고정과 중복을 거부한다', () => {
   const drawn = drawWords('food', { custom: ['커피', '컵'] })
