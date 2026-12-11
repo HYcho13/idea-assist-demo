@@ -58,6 +58,15 @@ test('my word is registered on the server and returned with its id', async () =>
   assert.deepEqual(calls, [{ path: '/team3/app/words/mine', body: { text: '우주 캠핑' } }])
 })
 
+test('name maker posts the selected tone and variation to the idea endpoint', async () => {
+  const storage = memoryStorage(); storage.setItem(AUTH_KEY, JSON.stringify({ accessToken: 'A', refreshToken: 'R' }))
+  let request
+  const client = createServerClient({ storage, base: 'https://x.test/team3/', fetchImpl: async (url, init) => { request = { path: new URL(url).pathname, body: JSON.parse(init.body) }; return json(200, { tone: 'hip', names: ['감자 LAB', '노을 WAVE', '캠핑 MIX'], source: 'gemini' }) } })
+  const result = await client.names({ serverIdeaId: 'srv-1', tone: 'hip', variation: 2 })
+  assert.deepEqual(request, { path: '/team3/app/ideas/srv-1/names', body: { tone: 'hip', variation: 2 } })
+  assert.equal(result.names.length, 3)
+})
+
 test('develop direction combines the user condition with the chosen direction (max 200 chars)', () => {
   assert.equal(serverDirection('혼자서도 쉽게', 'realistic'), '혼자서도 쉽게 · 더 현실적으로')
   assert.equal(serverDirection('', 'fun'), '더 재미있게')

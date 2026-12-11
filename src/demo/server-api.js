@@ -107,6 +107,7 @@ export function createServerClient({ fetchImpl = (...args) => globalThis.fetch(.
     // onPartial({ title, content })를 주면 생성 중인 글을 받는 대로 알려 준다.
     createIdea: ({ serverCategoryId, wordIds, direction, signal, onPartial }) => generate('app/ideas', { categoryId: serverCategoryId, wordIds, ...(direction ? { direction } : {}) }, { signal, onPartial }),
     recombine: ({ serverIdeaId, signal, onPartial }) => generate(`app/ideas/${serverIdeaId}/recombine`, {}, { signal, onPartial }),
+    names: ({ serverIdeaId, tone, variation = 0, signal }) => call(`app/ideas/${serverIdeaId}/names`, { method: 'POST', signal, body: { tone, variation } }),
     guide: ({ serverIdeaId, signal }) => call(`app/ideas/${serverIdeaId}/guide`, { method: 'POST', signal, body: {} }),
   }
 }
