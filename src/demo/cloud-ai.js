@@ -12,7 +12,7 @@ function httpError(status, code) {
 }
 
 // The key is supplied for this call only; never persist or return transport data.
-export async function cloudGenerate(args, { apiKey, signal, fetchImpl = globalThis.fetch, timeoutMs = 60000 } = {}) {
+export async function cloudGenerate(args, { apiKey, signal, fetchImpl = globalThis.fetch, timeoutMs = 30000 } = {}) {
   if (typeof apiKey !== 'string' || !apiKey.trim()) throw new Error('설정에서 개인 OpenAI API 키를 입력해 주세요.')
   if (/[\r\n]/.test(apiKey)) throw new Error('API 키 형식을 확인해 주세요.')
   const messages = buildMessages(args)
