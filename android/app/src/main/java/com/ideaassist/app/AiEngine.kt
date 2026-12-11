@@ -261,7 +261,7 @@ class AiEngine(context: Context) : AutoCloseable {
         require(key.isNotEmpty()) { "Google Gemini 개인 API 키를 입력하세요." }
         checkCancelled(); progress("Google Gemini 생성 중 · 입력이 Google로 전송됩니다")
         val request=URL(GeminiApi.ENDPOINT).openConnection() as HttpsURLConnection
-        request.instanceFollowRedirects=false; request.connectTimeout=20000; request.readTimeout=60000
+        request.instanceFollowRedirects=false; request.connectTimeout=10000; request.readTimeout=30000
         request.requestMethod="POST"; request.doOutput=true
         request.setRequestProperty("x-goog-api-key",key); request.setRequestProperty("Content-Type","application/json; charset=utf-8")
         connection=request
@@ -294,7 +294,7 @@ class AiEngine(context: Context) : AutoCloseable {
                 .put("name", "idea_result").put("strict", true).put("schema", schema)))
         val request = URL("https://api.openai.com/v1/responses").openConnection() as HttpsURLConnection
         request.instanceFollowRedirects = false
-        request.connectTimeout = 20000; request.readTimeout = 90000
+        request.connectTimeout = 10000; request.readTimeout = 30000
         request.requestMethod = "POST"; request.doOutput = true
         request.setRequestProperty("Authorization", "Bearer $key")
         request.setRequestProperty("Content-Type", "application/json; charset=utf-8")

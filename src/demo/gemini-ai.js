@@ -41,7 +41,7 @@ export function parseGemini(payload) {
   if (!parts.length || parts.some(part => typeof part.text !== 'string')) throw new Error('Google Gemini 응답 내용을 읽지 못했어요.')
   return parts.map(part => part.text).join('')
 }
-export async function geminiGenerate(args, { apiKey, signal, fetchImpl = globalThis.fetch, timeoutMs = 60000 } = {}) {
+export async function geminiGenerate(args, { apiKey, signal, fetchImpl = globalThis.fetch, timeoutMs = 30000 } = {}) {
   if (typeof apiKey !== 'string' || !apiKey.trim()) throw new Error('설정에서 Google Gemini 개인 API 키를 입력해 주세요.')
   const key = normalizeGeminiKey(apiKey)
   const body = geminiRequest(args)
