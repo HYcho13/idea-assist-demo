@@ -125,8 +125,15 @@ export function elaborateIdea(idea) {
   }
 }
 
-export function suggestNames(idea, tone) {
+export function suggestNames(idea, tone, variation = 0) {
   const [a, , c] = idea.used_words
-  const options = { base: [`${a} 한 장`, `${c} 노트`, `${a} 연결`], cute: [`${a}몽`, `${c} 소풍`, `작은 ${a}`], hip: [`${a} LAB`, `${c} WAVE`, `${a} STUDIO`] }
-  return options[tone] || options.base
+  const options = {
+    base: [`${a} 한 장`, `${c} 노트`, `${a} 연결`, `${c} 프로젝트`],
+    cute: [`${a}몽`, `${c} 소풍`, `작은 ${a}`, `${c}콩`],
+    hip: [`${a} LAB`, `${c} WAVE`, `${a} STUDIO`, `${c} MIX`],
+    premium: [`${a} 아틀리에`, `${c} 셀렉트`, `${a} 시그니처`, `${c} 컬렉션`],
+  }
+  const names = options[tone] || options.base
+  const shift = ((variation % names.length) + names.length) % names.length
+  return [...names.slice(shift), ...names.slice(0, shift)]
 }
