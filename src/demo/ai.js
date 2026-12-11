@@ -76,5 +76,5 @@ export async function generateOnDevice(args, activeEngine, options = {}) {
     if (response.choices?.[0]?.message?.refusal) throw new Error('온디바이스 AI가 요청을 거절했어요. 입력을 바꾸어 주세요.')
     if (response.choices?.[0]?.finish_reason !== 'stop') throw new Error('AI 응답이 끝까지 완성되지 않았어요. 다시 시도해 주세요.')
     return makeResult(parseOutput(response.choices[0].message.content, args.type, args.current || args.previous), args, 'webllm', MODEL_ID)
-  }, { timeoutMs: 30000, ...options, onAbort: () => activeEngine.interruptGenerate() })
+  }, { timeoutMs: 90000, ...options, onAbort: () => activeEngine.interruptGenerate() })
 }
